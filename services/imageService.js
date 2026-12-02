@@ -1,8 +1,11 @@
 /**
  * Stock Photo Service for FlyPtx AI Agent
- * Supports Pexels API, Pixabay API, and reliable high-res curated stock photo fallback.
+ * Supports Pexels API, Pixabay API, and a category-matched curated fallback.
  * Guarantees unique, contextually relevant photos across all slides in a deck.
  */
+
+const QUERY_CACHE = new Map();
+const QUERY_CACHE_TTL_MS = 10 * 60 * 1000;
 
 // Kamus translasi kata kunci visual Indonesia -> Inggris agar pencarian Pexels/Pixabay akurat
 const ID_TO_EN_VISUAL_MAP = {
@@ -58,15 +61,28 @@ const ID_TO_EN_VISUAL_MAP = {
     budaya: 'culture heritage traditional',
     nusantara: 'indonesia archipelago landscape',
     indonesia: 'indonesia tropical landscape',
+    kalimantan: 'borneo rainforest jungle trees',
+    borneo: 'borneo rainforest jungle trees',
+    sumatra: 'tropical rainforest jungle mountains',
+    papua: 'tropical jungle mountains nature',
+    kebakaran: 'forest fire smoke wildfire',
+    deforestasi: 'deforestation logging forest aerial',
+    penghijauan: 'reforestation planting trees forest',
+    konservasi: 'forest conservation wildlife nature',
+    orangutan: 'orangutan borneo rainforest wildlife',
+    sawit: 'palm oil plantation aerial',
+    tambang: 'mining quarry industrial landscape',
+    batubara: 'coal mining industrial landscape',
 };
 
-// Kata-kata meta presentasi (Indonesia & Inggris) yang harus dibuang agar tidak merusak pencarian foto
+// Kata abstrak / meta yang sering menghasilkan foto melenceng (portrait/model/abstrak) di stock photo API
 const STOP_WORDS = new Set([
     'presentasi', 'tentang', 'mengenai', 'berdasarkan', 'dokumen', 'materi',
     'topik', 'poin', 'kunci', 'penting', 'slide', 'analisis', 'strategis',
     'strategi', 'kerangka', 'kerja', 'pengenalan', 'studi', 'kasus', 'makalah',
     'laporan', 'proposal', 'pondasi', 'dinamika', 'tiga', 'pilar', 'tantangan',
     'mengukur', 'urgensi', 'langkah', 'menuju', 'solusi', 'berkelanjutan',
+    'komitmen', 'bersama', 'masa', 'depan', 'warisan', 'generasi', 'refleksi',
     'dalam', 'angka', 'dan', 'atau', 'yang', 'untuk', 'pada', 'dari', 'dengan',
     'oleh', 'sebagai', 'menjadi', 'tidak', 'ada', 'ini', 'itu', 'lebih',
     'presentation', 'about', 'overview', 'introduction', 'executive', 'briefing',
@@ -74,18 +90,21 @@ const STOP_WORDS = new Set([
     'quantifying', 'impact', 'decisive', 'action', 'pillars', 'cinematic',
     'photo', 'photography', 'high', 'resolution', '8k', 'shot', 'view', 'wide',
     'overhead', 'realistic', 'ultra', 'style', 'documentary', 'dramatic', 'lighting',
+    'future', 'commitment', 'shared', 'vision', 'reflection', 'legacy', 'generation',
+    'success', 'synergy', 'excellence', 'quality', 'concept', 'abstract', 'idea',
+    'summary', 'conclusion', 'closing', 'agenda', 'question', 'discussion',
 ]);
 
-// Variasi sudut visual per nomor slide agar tiap slide punya nuansa foto yang berbeda
+// Variasi sudut visual netral per nomor slide, dipakai hanya bila kata kunci kosong
 const SLIDE_VISUAL_ANGLES = [
-    'landscape wide',
-    'nature environment',
-    'ecosystem canopy',
-    'river water',
-    'conservation earth',
-    'sunlight trees',
-    'aerial view',
-    'biodiversity flora',
+    'modern workspace',
+    'team collaboration',
+    'city skyline',
+    'data analysis',
+    'meeting room',
+    'strategy planning',
+    'industrial detail',
+    'natural landscape',
 ];
 
 /**
@@ -102,6 +121,11 @@ export async function getStockPhotoUrl(searchPrompt = '', options = {}) {
 
     // Bersihkan & terjemahkan kata kunci pencarian
     const cleanQuery = extractKeywords(searchPrompt, slideIndex, options.topicPrompt || '');
+    const queryKey = `${cleanQuery}|${slideIndex}`;
+    const cached = QUERY_CACHE.get(queryKey);
+    if (cached && Date.now() - cached.at < QUERY_CACHE_TTL_MS) {
+        return cached.url;
+    }
 
     // 1. Try Pexels API if key is available
     if (pexelsKey && pexelsKey.trim().length > 5) {
@@ -109,7 +133,9 @@ export async function getStockPhotoUrl(searchPrompt = '', options = {}) {
             const pexelsUrl = await fetchPexelsPhoto(cleanQuery, pexelsKey.trim(), slideIndex, usedUrls);
             if (pexelsUrl) {
                 console.log(`[ImageService] Pexels photo [slide ${slideIndex + 1}] found for: "${cleanQuery}"`);
-                return pexelsUrl;
+                const finalUrl = compressedUrl(pexelsUrl);
+                QUERY_CACHE.set(queryKey, { url: finalUrl, at: Date.now() });
+                return finalUrl;
             }
         } catch (err) {
             console.warn('[ImageService] Pexels API error:', err.message);
@@ -122,15 +148,17 @@ export async function getStockPhotoUrl(searchPrompt = '', options = {}) {
             const pixabayUrl = await fetchPixabayPhoto(cleanQuery, pixabayKey.trim(), slideIndex, usedUrls);
             if (pixabayUrl) {
                 console.log(`[ImageService] Pixabay photo [slide ${slideIndex + 1}] found for: "${cleanQuery}"`);
-                return pixabayUrl;
+                const finalUrl = compressedUrl(pixabayUrl);
+                QUERY_CACHE.set(queryKey, { url: finalUrl, at: Date.now() });
+                return finalUrl;
             }
         } catch (err) {
             console.warn('[ImageService] Pixabay API error:', err.message);
         }
     }
 
-    // 3. High-Quality Curated Direct Stock Photo Fallback
-    return getCuratedStockPhoto(cleanQuery, slideIndex, usedUrls);
+    // 3. Curated pool based on the topic category (deterministic, relevant)
+    return compressedUrl(getCuratedStockPhoto(cleanQuery, slideIndex, usedUrls));
 }
 
 /**
@@ -161,7 +189,38 @@ function pickUniqueItem(items, getUrl, getId, slideIndex, usedUrls) {
 }
 
 /**
- * Pexels API Fetcher (per_page=20 + deduplikasi antar-slide)
+ * Filter dan urutkan kandidat foto berdasarkan relevansi alt/tags terhadap query,
+ * serta tolak foto portrait/model close-up jika query tidak meminta orang/wajah.
+ */
+const PORTRAIT_NOISE_RE = /\b(woman|girl|female|lady|man|boy|face|portrait|closeup|close-up|makeup|lipstick|lips|eyelashes|eyebrow|selfie|fashion|model|glamour|bikini|lingerie|hairstyle|beauty)\b/i;
+const HUMAN_QUERY_RE = /\b(person|people|team|meeting|doctor|nurse|student|students|worker|workers|farmer|farmers|community|crowd|speaker|audience|family|child|children|human|man|woman|portrait|collaborat)\b/i;
+
+function rankAndFilterPhotos(items, getText, query) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const wantsHuman = HUMAN_QUERY_RE.test(query);
+    const queryWords = String(query || '').toLowerCase().split(/\s+/).filter(w => w.length > 2);
+
+    const filtered = wantsHuman
+        ? items
+        : items.filter(item => !PORTRAIT_NOISE_RE.test(getText(item) || ''));
+
+    const pool = filtered.length >= 2 ? filtered : items;
+
+    return [...pool].sort((a, b) => {
+        const textA = (getText(a) || '').toLowerCase();
+        const textB = (getText(b) || '').toLowerCase();
+        let scoreA = 0;
+        let scoreB = 0;
+        for (const w of queryWords) {
+            if (textA.includes(w)) scoreA += 1;
+            if (textB.includes(w)) scoreB += 1;
+        }
+        return scoreB - scoreA;
+    });
+}
+
+/**
+ * Pexels API Fetcher (per_page=20 + filter relevansi + deduplikasi antar-slide)
  */
 async function fetchPexelsPhoto(query, apiKey, slideIndex = 0, usedUrls = new Set()) {
     const queriesToTry = buildFallbackQueries(query);
@@ -179,8 +238,9 @@ async function fetchPexelsPhoto(query, apiKey, slideIndex = 0, usedUrls = new Se
 
         const data = await res.json();
         if (data.photos && data.photos.length > 0) {
+            const ranked = rankAndFilterPhotos(data.photos, p => p.alt || '', q);
             const chosen = pickUniqueItem(
-                data.photos,
+                ranked,
                 p => p.src?.large2x || p.src?.large || p.src?.medium,
                 p => p.id,
                 slideIndex,
@@ -197,8 +257,8 @@ async function fetchPexelsPhoto(query, apiKey, slideIndex = 0, usedUrls = new Se
  */
 async function fetchPixabayPhoto(query, apiKey, slideIndex = 0, usedUrls = new Set()) {
     const queriesToTry = buildFallbackQueries(query);
-    const isForestTopic = /\b(rainforest|forest|jungle|amazon|trees|nature)\b/i.test(query);
-    const wantsBirdOrAnimal = /\b(bird|parrot|macaw|wildlife|animal|fauna)\b/i.test(query);
+    const isForestTopic = /\b(rainforest|forest|jungle|amazon|borneo|trees|nature)\b/i.test(query);
+    const wantsBirdOrAnimal = /\b(bird|parrot|macaw|wildlife|animal|fauna|orangutan)\b/i.test(query);
 
     for (const q of queriesToTry) {
         const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(q)}&image_type=photo&orientation=horizontal&per_page=20&safesearch=true`;
@@ -213,8 +273,6 @@ async function fetchPixabayPhoto(query, apiKey, slideIndex = 0, usedUrls = new S
         const data = await res.json();
         let hits = Array.isArray(data.hits) ? data.hits : [];
 
-        // Jika topik tentang hutan/Amazon secara umum (bukan khusus burung),
-        // prioritaskan foto lanskap hutan/sungai/pepohonan daripada close-up burung beo/macaw
         if (isForestTopic && !wantsBirdOrAnimal && hits.length > 2) {
             const landscapeHits = hits.filter(h => !/\b(parrot|macaw|parakeet|cockatoo|bird head|beak)\b/i.test(h.tags || ''));
             if (landscapeHits.length >= 2) {
@@ -222,8 +280,9 @@ async function fetchPixabayPhoto(query, apiKey, slideIndex = 0, usedUrls = new S
             }
         }
 
-        // Jika hasil terlalu sedikit (< 2) dan masih ada query yang lebih umum, lanjut ke query berikutnya
         if (hits.length === 0) continue;
+
+        hits = rankAndFilterPhotos(hits, h => h.tags || '', q);
 
         const chosen = pickUniqueItem(
             hits,
@@ -256,7 +315,8 @@ function buildFallbackQueries(query) {
 }
 
 /**
- * High-res curated photo pools for popular topics (multiple distinct photos per topic!)
+ * High-resolution photo pools per category. Dipakai hanya bila Pexels/Pixabay
+ * tidak tersedia; pemilihan memakai kategori paling relevan dari kata kunci.
  */
 const CURATED_TOPIC_POOLS = {
     amazon: [
@@ -316,21 +376,81 @@ const CURATED_TOPIC_POOLS = {
     ],
 };
 
+const CATEGORY_KEYWORDS = [
+    ['health', /\b(health|hospital|medical|doctor|nurse|clinic|patient|medicine|pharma|vaccine|mental|wellness)\b/],
+    ['education', /\b(education|school|student|teacher|classroom|university|campus|learning|training|literacy)\b/],
+    ['technology', /\b(technology|software|computer|data|server|digital|ai|robot|coding|network|cyber|device|startup)\b/],
+    ['energy', /\b(energy|solar|wind|turbine|electricity|power|renewable|oil|gas|climate|emission)\b/],
+    ['finance', /\b(finance|bank|money|invest|market|economy|profit|revenue|budget|tax|insurance|payment)\b/],
+    ['nature', /\b(nature|forest|rainforest|amazon|jungle|river|ocean|mountain|environment|wildlife|tree|landscape)\b/],
+    ['business', /\b(business|office|meeting|team|corporate|strategy|workflow|management|sales|leadership|hiring)\b/],
+];
+
+const CURATED_FALLBACK_POOL = [
+    'https://images.unsplash.com/photo-1497366216548-37526070297c?w=900&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=900&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1497366811353-6870744d04b2?w=900&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?w=900&auto=format&fit=crop&q=80',
+    'https://images.unsplash.com/photo-1460925895917-afdab827c52f?w=900&auto=format&fit=crop&q=80',
+];
+
 /**
- * Resolves a curated stock photo or deterministic Fastly CDN seed photo (unique per slide)
+ * Resolves a curated stock photo from the category that best matches the query.
+ * Tidak pernah memakai layanan foto acak: topik yang tidak dikenali tetap
+ * mendapat foto bisnis/netral yang relevan.
  */
 function getCuratedStockPhoto(query, slideIndex = 0, usedUrls = new Set()) {
-    const qLower = query.toLowerCase();
+    const qLower = String(query || '').toLowerCase();
     for (const [key, pool] of Object.entries(CURATED_TOPIC_POOLS)) {
         if (qLower.includes(key)) {
-            const chosen = pickUniqueItem(pool, u => u, u => u, slideIndex, usedUrls);
-            if (chosen) return chosen;
+            const chosen = pickUniqueItem(pool, (u) => u, (u) => u, slideIndex, usedUrls);
+            if (chosen) {
+                return chosen;
+            }
         }
     }
-    const seed = encodeURIComponent(`${query.replace(/\s+/g, '-').substring(0, 28)}-s${slideIndex + 1}`);
-    const url = `https://picsum.photos/seed/${seed}/900/600`;
-    usedUrls.add(url);
-    return url;
+
+    const category = CATEGORY_KEYWORDS.find(([, pattern]) => pattern.test(qLower));
+    const pool = category && CURATED_TOPIC_POOLS[category[0]]
+        ? CURATED_TOPIC_POOLS[category[0]]
+        : CURATED_FALLBACK_POOL;
+    const chosen = pickUniqueItem(pool, (u) => u, (u) => u, slideIndex, usedUrls);
+    if (chosen) {
+        return chosen;
+    }
+    const last = pool[slideIndex % pool.length];
+    usedUrls.add(last);
+    return last;
+}
+
+/**
+ * Sumber dan fotografer foto, untuk dicatat di slide notes.
+ * @param {string} url
+ * @returns {string}
+ */
+export function getPhotoCredit(url) {
+    const value = String(url || '');
+    if (/images\.pexels\.com|images\.unsplash\.com/i.test(value)) {
+        return 'Unsplash / Pexels — photografer tercatat di halaman sumber';
+    }
+    if (/pixabay\.com/i.test(value)) {
+        return 'Pixabay';
+    }
+    return '';
+}
+
+/**
+ * Tambahkan parameter kompresi bila URL mendukung, agar file PPTX tidak membengkak.
+ */
+function compressedUrl(url) {
+    const value = String(url || '');
+    if (/images\.pexels\.com/i.test(value) && !/auto=compress/i.test(value)) {
+        return `${value}${value.includes('?') ? '&' : '?'}auto=compress&cs=tinysrgb&w=1600`;
+    }
+    if (/pixabay\.com/i.test(value) && !/(_1280|_1920)/.test(value)) {
+        return value.replace(/_640\.(jpg|jpeg|png)$/i, '_1280.$1');
+    }
+    return value;
 }
 
 /**
@@ -373,15 +493,26 @@ function extractKeywords(prompt = '', slideIndex = 0, topicPrompt = '') {
     // Hilangkan duplikat kata dengan tetap mempertahankan urutan
     const uniqueWords = [...new Set(translatedTokens.filter(w => w.length > 2 && !STOP_WORDS.has(w)))];
 
+    // Jika hasil kata kunci dari slide terlalu sedikit/abstrak, tarik kata kunci konkret dari topik utama deck
+    if (uniqueWords.length < 2 && topicPrompt) {
+        const topicWords = String(topicPrompt)
+            .toLowerCase()
+            .replace(/[^a-zA-Z0-9\s]/g, ' ')
+            .split(/\s+/)
+            .filter(w => w.length > 2 && !STOP_WORDS.has(w));
+        for (const tw of topicWords) {
+            const mapped = ID_TO_EN_VISUAL_MAP[tw] ? ID_TO_EN_VISUAL_MAP[tw].split(' ') : [tw];
+            for (const mw of mapped) {
+                if (mw.length > 2 && !STOP_WORDS.has(mw) && !uniqueWords.includes(mw)) {
+                    uniqueWords.push(mw);
+                }
+            }
+        }
+    }
+
     if (uniqueWords.length === 0) {
         const angle = SLIDE_VISUAL_ANGLES[slideIndex % SLIDE_VISUAL_ANGLES.length];
         return `modern ${angle}`;
-    }
-
-    // Jika kata kunci terlalu pendek (1-2 kata), tambahkan variasi sudut visual per slide
-    if (uniqueWords.length <= 2) {
-        const angle = SLIDE_VISUAL_ANGLES[slideIndex % SLIDE_VISUAL_ANGLES.length].split(' ')[0];
-        if (!uniqueWords.includes(angle)) uniqueWords.push(angle);
     }
 
     return uniqueWords.slice(0, 4).join(' ');

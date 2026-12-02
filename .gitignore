@@ -31,3 +31,5 @@ Thumbs.db
 .claude/settings.local.json
 .hallmark/
 .zcode/
+.mlai/
+.tmp-verify/

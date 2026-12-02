@@ -678,6 +678,7 @@
             .subbar-left {
                 display: flex;
                 align-items: center;
+                flex-wrap: wrap;
                 gap: 8px;
             }
             .subbar-btn {
@@ -695,6 +696,8 @@
                 cursor: pointer;
                 font-family: inherit;
                 box-sizing: border-box;
+                white-space: nowrap;
+                flex-shrink: 0;
                 transition:
                     background 0.15s,
                     color 0.15s,
@@ -1144,38 +1147,91 @@
             .slideshow-slide {
                 flex: 1;
                 aspect-ratio: 16 / 9;
-                max-height: 75vh;
-                background: #14161f;
-                border: 1px solid rgba(255, 255, 255, 0.1);
-                border-radius: 16px;
+                max-height: 76vh;
+                background: #0b0f14;
+                border: 1px solid #26313f;
+                border-radius: 14px;
                 display: flex;
                 overflow: hidden;
-                box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+                box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+                position: relative;
             }
             .slideshow-content {
-                flex: 1.2;
-                padding: 40px;
+                flex: 1.25;
+                padding: 44px 48px 36px 48px;
+                display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+                overflow-y: auto;
+                gap: 20px;
+            }
+            .slideshow-header-block {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            .slideshow-kicker {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.08em;
+                text-transform: uppercase;
+                color: #4fd1c5;
+            }
+            .slideshow-kicker::before {
+                content: "";
+                width: 24px;
+                height: 2px;
+                background: currentColor;
+                border-radius: 2px;
+                flex-shrink: 0;
+            }
+            .slideshow-kicker[hidden] {
+                display: none;
+            }
+            .slideshow-title {
+                font-size: 28px;
+                font-weight: 700;
+                margin: 0;
+                color: #f3f7fb;
+                line-height: 1.24;
+                letter-spacing: -0.02em;
+            }
+            .slideshow-slide--hero .slideshow-title {
+                font-size: 36px;
+                line-height: 1.15;
+            }
+            .slideshow-subtitle {
+                font-size: 15px;
+                color: #9fb0c2;
+                margin: 0;
+                line-height: 1.55;
+                max-width: 62ch;
+            }
+            .slideshow-slide--hero .slideshow-subtitle {
+                font-size: 17px;
+            }
+            .slideshow-body {
+                flex: 1;
                 display: flex;
                 flex-direction: column;
                 justify-content: center;
-                overflow-y: auto;
             }
-            .slideshow-title {
-                font-size: 26px;
-                font-weight: 700;
-                margin: 0 0 10px 0;
-                color: #ffffff;
-                line-height: 1.3;
-            }
-            .slideshow-subtitle {
-                font-size: 14px;
-                color: #a1a1aa;
-                margin: 0 0 20px 0;
-                line-height: 1.5;
+            .slideshow-footer-bar {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding-top: 14px;
+                border-top: 1px solid rgba(255, 255, 255, 0.08);
+                font-size: 11px;
+                color: #9fb0c2;
+                font-variant-numeric: tabular-nums;
             }
             .slideshow-media {
-                flex: 1;
-                background: #0f1017;
+                flex: 0.95;
+                background: #161d26;
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -1192,65 +1248,182 @@
                 margin: 0;
                 display: flex;
                 flex-direction: column;
-                gap: 12px;
+                gap: 14px;
             }
             .ss-points li {
                 font-size: 14px;
-                color: #d4d4d8;
-                line-height: 1.5;
-                padding-left: 18px;
+                color: #9fb0c2;
+                line-height: 1.55;
+                padding-left: 16px;
                 position: relative;
             }
+            .ss-points li strong {
+                color: #f3f7fb;
+                font-weight: 600;
+            }
             .ss-points li::before {
-                content: "•";
-                color: #3b82f6;
+                content: "";
+                width: 6px;
+                height: 6px;
+                border-radius: 50%;
+                background: #4fd1c5;
                 position: absolute;
                 left: 0;
-                font-size: 18px;
-                line-height: 1;
+                top: 8px;
             }
             .ss-cards {
                 display: grid;
                 grid-template-columns: repeat(3, 1fr);
-                gap: 12px;
-                margin-top: 10px;
+                gap: 14px;
+                margin-top: 4px;
             }
             .ss-card {
-                background: rgba(255, 255, 255, 0.04);
-                border: 1px solid rgba(255, 255, 255, 0.08);
-                border-radius: 8px;
-                padding: 12px;
+                background: #161d26;
+                border: 1px solid #26313f;
+                border-radius: 10px;
+                padding: 16px;
             }
             .ss-card .ss-badge {
-                font-size: 9px;
-                letter-spacing: 0.05em;
-                color: #60a5fa;
+                font-size: 10px;
+                letter-spacing: 0.06em;
+                color: #4fd1c5;
                 font-weight: 600;
+                text-transform: uppercase;
             }
             .ss-card h4 {
-                font-size: 12px;
-                margin: 4px 0 6px 0;
-                color: #fff;
+                font-size: 13.5px;
+                margin: 6px 0 6px 0;
+                color: #f3f7fb;
+                line-height: 1.35;
             }
             .ss-card p {
-                font-size: 11px;
-                color: #a1a1aa;
+                font-size: 12px;
+                color: #9fb0c2;
                 margin: 0;
-                line-height: 1.4;
+                line-height: 1.5;
             }
             .ss-stat {
-                margin-bottom: 14px;
+                margin-bottom: 16px;
+                padding: 14px 18px;
+                background: #161d26;
+                border: 1px solid #26313f;
+                border-left: 3px solid #4fd1c5;
+                border-radius: 8px;
             }
             .ss-stat-num {
                 font-size: 38px;
-                font-weight: 800;
-                color: #60a5fa;
-                line-height: 1;
+                font-weight: 700;
+                color: #4fd1c5;
+                line-height: 1.05;
+                font-variant-numeric: tabular-nums;
             }
             .ss-stat-lbl {
+                font-size: 13px;
+                color: #9fb0c2;
+                margin-top: 6px;
+            }
+            .ss-steps {
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+            }
+            .ss-step-item {
+                display: grid;
+                grid-template-columns: 32px 1fr;
+                gap: 12px;
+                align-items: start;
+            }
+            .ss-step-num {
+                width: 28px;
+                height: 28px;
+                border-radius: 50%;
+                background: rgba(79, 209, 197, 0.14);
+                color: #4fd1c5;
                 font-size: 12px;
-                color: #a1a1aa;
-                margin-top: 4px;
+                font-weight: 700;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-variant-numeric: tabular-nums;
+            }
+            .ss-step-title {
+                font-size: 14px;
+                font-weight: 600;
+                color: #f3f7fb;
+                margin-bottom: 2px;
+            }
+            .ss-step-desc {
+                font-size: 12.5px;
+                color: #9fb0c2;
+                line-height: 1.45;
+            }
+            .ss-quote {
+                margin: 0;
+                padding: 20px 24px;
+                background: #161d26;
+                border-left: 3px solid #4fd1c5;
+                border-radius: 8px;
+            }
+            .ss-quote blockquote {
+                margin: 0 0 10px 0;
+                font-size: 18px;
+                line-height: 1.45;
+                color: #f3f7fb;
+                font-style: italic;
+            }
+            .ss-quote cite {
+                font-size: 12px;
+                color: #4fd1c5;
+                font-style: normal;
+                font-weight: 600;
+            }
+            .ss-table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 12.5px;
+            }
+            .ss-table th {
+                text-align: left;
+                padding: 8px 10px;
+                background: #161d26;
+                color: #4fd1c5;
+                border-bottom: 1px solid #26313f;
+                font-weight: 600;
+            }
+            .ss-table td {
+                padding: 8px 10px;
+                color: #f3f7fb;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            }
+            .ss-chart-bars {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            .ss-chart-row {
+                display: grid;
+                grid-template-columns: 120px 1fr 64px;
+                gap: 10px;
+                align-items: center;
+                font-size: 12.5px;
+            }
+            .ss-chart-label { color: #f3f7fb; }
+            .ss-chart-track {
+                height: 10px;
+                background: #161d26;
+                border-radius: 999px;
+                overflow: hidden;
+            }
+            .ss-chart-fill {
+                height: 100%;
+                background: #4fd1c5;
+                border-radius: 999px;
+            }
+            .ss-chart-val {
+                color: #4fd1c5;
+                font-weight: 600;
+                text-align: right;
+                font-variant-numeric: tabular-nums;
             }
             .btn-present-mode {
                 display: inline-flex;
@@ -1803,6 +1976,117 @@
                 color: var(--text-3);
                 font-weight: 400;
             }
+            .doc-chip {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                max-width: 260px;
+                padding: 4px 6px 4px 11px;
+                border: 1px solid var(--line-2);
+                border-radius: 999px;
+                font-size: 12px;
+                line-height: 1.3;
+            }
+            .doc-chip[hidden] {
+                display: none;
+            }
+            .doc-chip-name {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .doc-chip-meta {
+                opacity: 0.65;
+                font-variant-numeric: tabular-nums;
+                white-space: nowrap;
+            }
+            .doc-chip-remove {
+                border: 0;
+                background: transparent;
+                color: inherit;
+                cursor: pointer;
+                font-size: 14px;
+                line-height: 1;
+                padding: 2px 6px;
+                border-radius: 999px;
+            }
+            .doc-chip-remove:hover {
+                background: rgba(127, 127, 127, 0.18);
+            }
+            .subbar-divider {
+                width: 1px;
+                height: 18px;
+                margin: 0 2px;
+                background: var(--line-2);
+                flex: none;
+            }
+            .research-switch {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                height: 32px;
+                padding: 0 12px 0 7px;
+                border: 1px dashed var(--line-2);
+                border-radius: 999px;
+                background: transparent;
+                color: var(--text-2);
+                font-size: 12px;
+                font-family: inherit;
+                cursor: pointer;
+                user-select: none;
+                transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+            }
+            .research-switch:hover {
+                color: var(--text-1);
+                border-color: var(--line-hover);
+                background: var(--hover);
+            }
+            .research-switch:focus-visible {
+                outline: 2px solid var(--focus);
+                outline-offset: 2px;
+            }
+            .research-track {
+                position: relative;
+                width: 26px;
+                height: 16px;
+                flex: none;
+                border-radius: 999px;
+                background: var(--line-4);
+                transition: background 0.15s ease;
+            }
+            .research-knob {
+                position: absolute;
+                top: 2px;
+                left: 2px;
+                width: 12px;
+                height: 12px;
+                border-radius: 50%;
+                background: var(--text-1);
+                transition: transform 0.15s ease, background 0.15s ease;
+            }
+            .research-badge {
+                display: none;
+                font-size: 10px;
+                font-weight: 600;
+                letter-spacing: 0.04em;
+                text-transform: uppercase;
+            }
+            .research-switch[aria-checked="true"] {
+                border-style: solid;
+                border-color: var(--accent);
+                background: color-mix(in srgb, var(--accent) 8%, transparent);
+                color: var(--text-1);
+            }
+            .research-switch[aria-checked="true"] .research-track {
+                background: var(--accent);
+            }
+            .research-switch[aria-checked="true"] .research-knob {
+                transform: translateX(10px);
+                background: var(--card);
+            }
+            .research-switch[aria-checked="true"] .research-badge {
+                display: inline;
+            }
             .gamma-card-split {
                 display: flex;
                 gap: 20px;
@@ -2097,97 +2381,97 @@
             #preview-slides.deck-theme-light .gamma-mini-desc  { color: #3f3f46; }
             #preview-slides.deck-theme-light .gamma-mini-badge { color: #52525b; }
 
-            /* ── Slideshow Theme Overrides ── */
-            #slideshow-slide.deck-theme-emerald {
-                background: #091711;
-                border-color: rgba(16, 185, 129, 0.4);
+            /* ── Slideshow Theme Overrides (sinkron 1:1 dengan THEMES di pptGenerator.js) ── */
+            #slideshow-slide {
+                --ss-bg: #0b0f14;
+                --ss-card: #161d26;
+                --ss-border: #26313f;
+                --ss-text: #f3f7fb;
+                --ss-muted: #9fb0c2;
+                --ss-accent: #4fd1c5;
+                --ss-accent-soft: rgba(79, 209, 197, 0.14);
+                --ss-divider: rgba(255, 255, 255, 0.08);
+                background: var(--ss-bg);
+                border-color: var(--ss-border);
             }
-            #slideshow-slide.deck-theme-emerald .slideshow-title { color: #ecfdf5; }
-            #slideshow-slide.deck-theme-emerald .slideshow-subtitle { color: #a7f3d0; }
-            #slideshow-slide.deck-theme-emerald .slideshow-point-title { color: #6ee7b7; }
-            #slideshow-slide.deck-theme-emerald .slideshow-point-text { color: #d1fae5; }
-            #slideshow-slide.deck-theme-emerald .ss-stat-num { color: #10b981; }
-            #slideshow-slide.deck-theme-emerald .ss-card {
-                background: rgba(16, 185, 129, 0.08);
-                border-color: rgba(16, 185, 129, 0.2);
-            }
-            #slideshow-slide.deck-theme-emerald .ss-badge { color: #34d399; }
-            #slideshow-slide.deck-theme-emerald .ss-card h4 { color: #ecfdf5; }
-            #slideshow-slide.deck-theme-emerald .ss-card p  { color: #a7f3d0; }
-            #slideshow-slide.deck-theme-emerald .ss-points li { color: #d1fae5; }
-
-            #slideshow-slide.deck-theme-navy {
-                background: #0b1424;
-                border-color: rgba(59, 130, 246, 0.4);
-            }
-            #slideshow-slide.deck-theme-navy .slideshow-title { color: #eff6ff; }
-            #slideshow-slide.deck-theme-navy .slideshow-subtitle { color: #bfdbfe; }
-            #slideshow-slide.deck-theme-navy .slideshow-point-title { color: #93c5fd; }
-            #slideshow-slide.deck-theme-navy .slideshow-point-text { color: #dbeafe; }
-            #slideshow-slide.deck-theme-navy .ss-stat-num { color: #3b82f6; }
-            #slideshow-slide.deck-theme-navy .ss-card {
-                background: rgba(59, 130, 246, 0.08);
-                border-color: rgba(59, 130, 246, 0.2);
-            }
-            #slideshow-slide.deck-theme-navy .ss-badge { color: #60a5fa; }
-            #slideshow-slide.deck-theme-navy .ss-card h4 { color: #eff6ff; }
-            #slideshow-slide.deck-theme-navy .ss-card p  { color: #bfdbfe; }
-            #slideshow-slide.deck-theme-navy .ss-points li { color: #dbeafe; }
-
-            #slideshow-slide.deck-theme-burgundy {
-                background: #19090f;
-                border-color: rgba(244, 63, 94, 0.4);
-            }
-            #slideshow-slide.deck-theme-burgundy .slideshow-title { color: #fff1f2; }
-            #slideshow-slide.deck-theme-burgundy .slideshow-subtitle { color: #fecdd3; }
-            #slideshow-slide.deck-theme-burgundy .slideshow-point-title { color: #fda4af; }
-            #slideshow-slide.deck-theme-burgundy .slideshow-point-text { color: #ffe4e6; }
-            #slideshow-slide.deck-theme-burgundy .ss-stat-num { color: #f43f5e; }
-            #slideshow-slide.deck-theme-burgundy .ss-card {
-                background: rgba(244, 63, 94, 0.08);
-                border-color: rgba(244, 63, 94, 0.2);
-            }
-            #slideshow-slide.deck-theme-burgundy .ss-badge { color: #fb7185; }
-            #slideshow-slide.deck-theme-burgundy .ss-card h4 { color: #fff1f2; }
-            #slideshow-slide.deck-theme-burgundy .ss-card p  { color: #fecdd3; }
-            #slideshow-slide.deck-theme-burgundy .ss-points li { color: #ffe4e6; }
-
-            #slideshow-slide.deck-theme-sunset {
-                background: #1a0f07;
-                border-color: rgba(249, 115, 22, 0.4);
-            }
-            #slideshow-slide.deck-theme-sunset .slideshow-title { color: #fff7ed; }
-            #slideshow-slide.deck-theme-sunset .slideshow-subtitle { color: #fed7aa; }
-            #slideshow-slide.deck-theme-sunset .slideshow-point-title { color: #fdba74; }
-            #slideshow-slide.deck-theme-sunset .slideshow-point-text { color: #ffedd5; }
-            #slideshow-slide.deck-theme-sunset .ss-stat-num { color: #f97316; }
-            #slideshow-slide.deck-theme-sunset .ss-card {
-                background: rgba(249, 115, 22, 0.08);
-                border-color: rgba(249, 115, 22, 0.2);
-            }
-            #slideshow-slide.deck-theme-sunset .ss-badge { color: #fb923c; }
-            #slideshow-slide.deck-theme-sunset .ss-card h4 { color: #fff7ed; }
-            #slideshow-slide.deck-theme-sunset .ss-card p  { color: #fed7aa; }
-            #slideshow-slide.deck-theme-sunset .ss-points li { color: #ffedd5; }
-
             #slideshow-slide.deck-theme-light {
-                background: #ffffff;
-                border-color: #e4e4e7;
+                --ss-bg: #f7f9fc;
+                --ss-card: #ffffff;
+                --ss-border: #e1e7ef;
+                --ss-text: #0e1726;
+                --ss-muted: #5a6a7c;
+                --ss-accent: #0f766e;
+                --ss-accent-soft: rgba(15, 118, 110, 0.12);
+                --ss-divider: rgba(14, 23, 38, 0.1);
             }
-            #slideshow-slide.deck-theme-light .slideshow-title { color: #09090b; }
-            #slideshow-slide.deck-theme-light .slideshow-subtitle { color: #52525b; }
-            #slideshow-slide.deck-theme-light .slideshow-point-title { color: #18181b; }
-            #slideshow-slide.deck-theme-light .slideshow-point-text { color: #3f3f46; }
-            #slideshow-slide.deck-theme-light .ss-stat-num { color: #09090b; }
-            #slideshow-slide.deck-theme-light .ss-card {
-                background: #f8fafc;
-                border-color: #e2e8f0;
+            #slideshow-slide.deck-theme-emerald {
+                --ss-bg: #07130e;
+                --ss-card: #0f231a;
+                --ss-border: #1f3b2e;
+                --ss-text: #eafbf2;
+                --ss-muted: #9cc7b4;
+                --ss-accent: #34d399;
+                --ss-accent-soft: rgba(52, 211, 153, 0.14);
+                --ss-divider: rgba(234, 251, 242, 0.1);
             }
-            #slideshow-slide.deck-theme-light .ss-badge { color: #52525b; }
-            #slideshow-slide.deck-theme-light .ss-card h4 { color: #09090b; }
-            #slideshow-slide.deck-theme-light .ss-card p  { color: #3f3f46; }
-            #slideshow-slide.deck-theme-light .ss-points li { color: #3f3f46; }
-            #slideshow-slide.deck-theme-light .slideshow-content { background: #ffffff; }
+            #slideshow-slide.deck-theme-navy {
+                --ss-bg: #070d1b;
+                --ss-card: #111a2e;
+                --ss-border: #22304f;
+                --ss-text: #edf3ff;
+                --ss-muted: #a3b3ce;
+                --ss-accent: #5b9dff;
+                --ss-accent-soft: rgba(91, 157, 255, 0.14);
+                --ss-divider: rgba(237, 243, 255, 0.1);
+            }
+            #slideshow-slide.deck-theme-burgundy {
+                --ss-bg: #160a0e;
+                --ss-card: #261017;
+                --ss-border: #3d1b26;
+                --ss-text: #fdeff2;
+                --ss-muted: #d2a9b4;
+                --ss-accent: #f06a8a;
+                --ss-accent-soft: rgba(240, 106, 138, 0.14);
+                --ss-divider: rgba(253, 239, 242, 0.1);
+            }
+            #slideshow-slide.deck-theme-sunset {
+                --ss-bg: #170f08;
+                --ss-card: #241708;
+                --ss-border: #3d2a14;
+                --ss-text: #fff6ea;
+                --ss-muted: #d8be9c;
+                --ss-accent: #ffa94d;
+                --ss-accent-soft: rgba(255, 169, 77, 0.14);
+                --ss-divider: rgba(255, 246, 234, 0.1);
+            }
+            #slideshow-slide .slideshow-content { background: var(--ss-bg); }
+            #slideshow-slide .slideshow-media { background: var(--ss-card); }
+            #slideshow-slide .slideshow-kicker { color: var(--ss-accent); }
+            #slideshow-slide .slideshow-title { color: var(--ss-text); }
+            #slideshow-slide .slideshow-subtitle { color: var(--ss-muted); }
+            #slideshow-slide .slideshow-footer-bar { color: var(--ss-muted); border-top-color: var(--ss-divider); }
+            #slideshow-slide .ss-points li { color: var(--ss-muted); }
+            #slideshow-slide .ss-points li strong { color: var(--ss-text); }
+            #slideshow-slide .ss-points li::before { background: var(--ss-accent); }
+            #slideshow-slide .ss-card { background: var(--ss-card); border-color: var(--ss-border); }
+            #slideshow-slide .ss-card .ss-badge { color: var(--ss-accent); }
+            #slideshow-slide .ss-card h4 { color: var(--ss-text); }
+            #slideshow-slide .ss-card p { color: var(--ss-muted); }
+            #slideshow-slide .ss-stat { background: var(--ss-card); border-color: var(--ss-border); border-left-color: var(--ss-accent); }
+            #slideshow-slide .ss-stat-num { color: var(--ss-accent); }
+            #slideshow-slide .ss-stat-lbl { color: var(--ss-muted); }
+            #slideshow-slide .ss-step-num { background: var(--ss-accent-soft); color: var(--ss-accent); }
+            #slideshow-slide .ss-step-title { color: var(--ss-text); }
+            #slideshow-slide .ss-step-desc { color: var(--ss-muted); }
+            #slideshow-slide .ss-quote { background: var(--ss-card); border-left-color: var(--ss-accent); }
+            #slideshow-slide .ss-quote blockquote { color: var(--ss-text); }
+            #slideshow-slide .ss-quote cite { color: var(--ss-accent); }
+            #slideshow-slide .ss-table th { background: var(--ss-card); color: var(--ss-accent); border-bottom-color: var(--ss-border); }
+            #slideshow-slide .ss-table td { color: var(--ss-text); border-bottom-color: var(--ss-divider); }
+            #slideshow-slide .ss-chart-label { color: var(--ss-text); }
+            #slideshow-slide .ss-chart-track { background: var(--ss-card); }
+            #slideshow-slide .ss-chart-fill { background: var(--ss-accent); }
+            #slideshow-slide .ss-chart-val { color: var(--ss-accent); }
 
             .modal-footer {
                 padding: 16px 24px;
@@ -2195,7 +2479,16 @@
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
+                gap: 16px;
+                flex-wrap: wrap;
                 background: var(--card-2);
+            }
+            .modal-footer-actions {
+                display: flex;
+                gap: 10px;
+                align-items: center;
+                flex-shrink: 0;
+                flex-wrap: wrap;
             }
             .download-pptx-btn {
                 background: var(--text-1);
@@ -2226,6 +2519,8 @@
             .modal-status {
                 font-size: 12px;
                 color: var(--text-3);
+                flex: 1 1 240px;
+                min-width: 0;
             }
             .key-save-notice {
                 font-size: 12px;
@@ -2404,6 +2699,42 @@
                 background: var(--dark-raised);
                 border-color: var(--dark-line-strong);
                 color: var(--dark-ink);
+            }
+            body.theme-dark .subbar-divider {
+                background: var(--dark-line-strong);
+            }
+            body.theme-dark .doc-chip {
+                border-color: var(--dark-line-strong);
+                color: var(--dark-text-2);
+            }
+            body.theme-dark .research-switch {
+                border-color: var(--dark-line-strong);
+                color: var(--dark-text-2);
+            }
+            body.theme-dark .research-switch:hover {
+                border-color: var(--dark-edit-outline);
+                background: var(--dark-raised);
+                color: var(--dark-ink);
+            }
+            body.theme-dark .research-switch:focus-visible {
+                outline-color: var(--dark-accent);
+            }
+            body.theme-dark .research-track {
+                background: var(--dark-line-strong);
+            }
+            body.theme-dark .research-knob {
+                background: var(--dark-ink);
+            }
+            body.theme-dark .research-switch[aria-checked="true"] {
+                border-color: var(--dark-accent);
+                background: color-mix(in srgb, var(--dark-accent) 14%, transparent);
+                color: var(--dark-ink);
+            }
+            body.theme-dark .research-switch[aria-checked="true"] .research-track {
+                background: var(--dark-accent);
+            }
+            body.theme-dark .research-switch[aria-checked="true"] .research-knob {
+                background: var(--dark-bg);
             }
             body.theme-dark .subbar-right,
             body.theme-dark .privacy-footer {
@@ -2700,6 +3031,9 @@
                     height: 36px;
                 }
                 .subbar-btn {
+                    height: 40px;
+                }
+                .research-switch {
                     height: 40px;
                 }
                 .slideshow-viewport {
@@ -3195,6 +3529,28 @@
                                         </svg>
                                         Tempel teks
                                     </button>
+                                    <span class="subbar-divider" aria-hidden="true"></span>
+                                    <div
+                                        class="research-switch"
+                                        id="btn-research-toggle"
+                                        role="switch"
+                                        aria-checked="false"
+                                        tabindex="0"
+                                        title="Deep Research: menelusuri sumber web terverifikasi, metrik terbaru, dan studi kasus sebelum menyusun deck"
+                                    >
+                                        <span class="research-track" aria-hidden="true"><span class="research-knob"></span></span>
+                                        Deep Research
+                                        <span class="research-badge">aktif</span>
+                                    </div>
+                                    <span class="doc-chip" id="doc-chip" hidden>
+                                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M7.5 1.5H3A1 1 0 002 2.5V10.5A1 1 0 003 11.5H10A1 1 0 0011 10.5V5L7.5 1.5Z" />
+                                            <path d="M7.5 1.5V5H11" />
+                                        </svg>
+                                        <span class="doc-chip-name" id="doc-chip-name"></span>
+                                        <span class="doc-chip-meta" id="doc-chip-meta"></span>
+                                        <button type="button" class="doc-chip-remove" id="doc-chip-remove" aria-label="Lepas dokumen">✕</button>
+                                    </span>
                                 </div>
 
                                 <div class="subbar-right">
@@ -3558,14 +3914,14 @@
                         <div class="step-row active" id="step-1">
                             <div class="step-circle">1</div>
                             <span class="step-label"
-                                >Menganalisis ide dan konteks…</span
+                                >Menelusuri sumber terverifikasi (bila riset
+                                aktif)…</span
                             >
                         </div>
                         <div class="step-row" id="step-2">
                             <div class="step-circle">2</div>
                             <span class="step-label"
-                                >Gemini merumuskan narasi dan konsep
-                                slide…</span
+                                >Membaca dokumen dan menyusun alur cerita…</span
                             >
                         </div>
                         <div class="step-row" id="step-3">
@@ -3601,7 +3957,7 @@
                         id="modal-status-text"
                         >File PPTX siap digunakan</span
                     >
-                    <div style="display: flex; gap: 10px; align-items: center;">
+                    <div class="modal-footer-actions">
                         <button
                             class="subbar-btn btn-present-mode"
                             type="button"
@@ -3617,6 +3973,15 @@
                             id="btn-modal-close-action"
                         >
                             Tutup
+                        </button>
+                        <button
+                            class="subbar-btn"
+                            type="button"
+                            id="btn-export-pdf"
+                            title="Cetak deck ke PDF (lewat dialog cetak browser)"
+                        >
+                            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5V2h6v3M4 11H2.5A1 1 0 011.5 10V7A1 1 0 012.5 6h10A1 1 0 0113.5 7v3a1 1 0 01-1 1H11"/><rect x="4" y="9" width="6" height="4" rx="0.6"/></svg>
+                            <span>Ekspor PDF</span>
                         </button>
                         <a
                             href="#"
@@ -3656,9 +4021,16 @@
                 <button class="slideshow-nav prev" id="btn-slideshow-prev" type="button" aria-label="Slide sebelumnya">❮</button>
                 <div class="slideshow-slide" id="slideshow-slide">
                     <div class="slideshow-content">
-                        <h2 class="slideshow-title" id="slideshow-title"></h2>
-                        <p class="slideshow-subtitle" id="slideshow-subtitle"></p>
+                        <div class="slideshow-header-block">
+                            <span class="slideshow-kicker" id="slideshow-kicker" hidden></span>
+                            <h2 class="slideshow-title" id="slideshow-title"></h2>
+                            <p class="slideshow-subtitle" id="slideshow-subtitle"></p>
+                        </div>
                         <div class="slideshow-body" id="slideshow-body"></div>
+                        <div class="slideshow-footer-bar">
+                            <span id="slideshow-deck-name"></span>
+                            <span id="slideshow-slide-num"></span>
+                        </div>
                     </div>
                     <div class="slideshow-media">
                         <img src="" alt="" id="slideshow-img" class="slideshow-image" />
@@ -4211,22 +4583,49 @@
 
             // ── State deck aktif di modal: sumber kebenaran untuk edit & regenerate ──
             let currentDeck = null;
+            let currentFileId = null;
             let currentTopic = "";
             let deckDirty = false;
             let currentLanguage = "id";
             let currentModel = "auto";
+            let activeDocument = null;
+            let researchEnabled = false;
+
+            const LAYOUT_LABELS = {
+                title: "Sampul",
+                title_statement: "Pernyataan pembuka",
+                agenda: "Agenda",
+                section_divider: "Pembatas bagian",
+                split_image_right: "Teks + foto kanan",
+                split_image_left: "Teks + foto kiri",
+                full_bleed_image: "Foto penuh",
+                card_grid_3: "Grid kartu",
+                numbered_list: "Daftar bernomor",
+                two_column: "Dua kolom",
+                before_after: "Sebelum / sesudah",
+                image_grid_2: "Dua foto",
+                stat_highlight: "Sorotan angka",
+                stat_overlay_image: "Angka di atas foto",
+                quote_full_bleed: "Kutipan",
+                timeline_steps: "Lini masa",
+                table_compare: "Tabel",
+                chart_bar: "Grafik batang",
+                sources: "Sumber",
+                conclusion: "Kesimpulan",
+                closing_cta: "Penutup",
+                bullet_list: "Daftar poin",
+            };
 
             function buildSlideCardHtml(s, index) {
                 const card = document.createElement("div");
                 card.className = "gamma-slide-card";
                 card.dataset.slideIndex = String(index);
 
-                // Header: nomor slide + layout + aksi (Edit / Buat ulang / Hapus)
+                // Header: nomor slide + aksi (Edit / Buat ulang / Hapus)
                 const headerHtml = `
                             <div class="slide-header-line">
-                                <span class="slide-badge-tag">Slide ${escapeHtml(s.slideNumber || index + 1)}</span>
+                                <span class="slide-badge-tag">Slide ${escapeHtml(s.slideNumber || index + 1)}${s.badge ? ` · ${escapeHtml(s.badge)}` : ""}</span>
                                 <span class="slide-header-right">
-                                    <span class="slide-layout-pill">${escapeHtml(s.layout)}</span>
                                     <button type="button" class="card-action-btn" data-action="edit">Edit</button>
                                     <button type="button" class="card-action-btn" data-action="regen">Buat ulang</button>
                                     <button type="button" class="card-action-btn card-action-danger" data-action="delete-slide" title="Hapus slide ini">Hapus</button>
@@ -4425,6 +4824,9 @@
                             totalSlides: currentDeck.slides.length,
                             language: currentLanguage,
                             model: currentModel,
+                            uploadId: activeDocument?.uploadId || null,
+                            deckSlides: currentDeck.slides,
+                            layout: currentDeck.slides[index]?.layout || null,
                         }),
                     });
                     const data = await res.json();
@@ -4528,7 +4930,8 @@
                             language: currentLanguage || document.getElementById("select-language")?.value || "id",
                             model: currentModel || document.getElementById("select-model")?.value || "auto",
                             tone: document.getElementById("select-tone")?.value || "executive",
-                            theme: currentDeck.theme || document.getElementById("select-theme")?.value || "dark"
+                            theme: currentDeck.theme || document.getElementById("select-theme")?.value || "dark",
+                            uploadId: activeDocument?.uploadId || null
                         })
                     });
 
@@ -4696,7 +5099,7 @@
                 if (!s) return;
                 slideshowIndex = idx;
 
-                // Apply theme to slideshow slide
+                // Apply theme to slideshow slide (sinkron dengan tema PPT)
                 const ssSlide = document.getElementById("slideshow-slide");
                 const activeTheme = getActiveTheme();
                 const themeClasses = ["deck-theme-emerald","deck-theme-navy","deck-theme-burgundy","deck-theme-sunset","deck-theme-light","deck-theme-dark"];
@@ -4705,9 +5108,26 @@
                     ssSlide.classList.add("deck-theme-" + activeTheme);
                 }
 
+                const isHeroSlide = idx === 0 || idx === currentDeck.slides.length - 1 || s.layout === "title" || s.layout === "closing_cta";
+                ssSlide.classList.toggle("slideshow-slide--hero", isHeroSlide);
+
                 document.getElementById("slideshow-counter").textContent = `${idx + 1} / ${currentDeck.slides.length}`;
+                const kickerEl = document.getElementById("slideshow-kicker");
+                if (kickerEl) {
+                    const kickerText = s.badge || (idx === 0 ? "Presentasi" : idx === currentDeck.slides.length - 1 ? "Penutup" : "");
+                    if (kickerText) {
+                        kickerEl.textContent = kickerText;
+                        kickerEl.hidden = false;
+                    } else {
+                        kickerEl.hidden = true;
+                    }
+                }
                 document.getElementById("slideshow-title").textContent = s.title || "";
                 document.getElementById("slideshow-subtitle").textContent = s.subtitle || "";
+                const deckNameEl = document.getElementById("slideshow-deck-name");
+                const slideNumEl = document.getElementById("slideshow-slide-num");
+                if (deckNameEl) deckNameEl.textContent = currentDeck.deckTitle || "";
+                if (slideNumEl) slideNumEl.textContent = `${idx + 1} / ${currentDeck.slides.length}`;
 
                 const imgEl = document.getElementById("slideshow-img");
                 if (s.imageUrl) {
@@ -4727,6 +5147,38 @@
                             <p>${escapeHtml(c.description)}</p>
                         </div>
                     `).join('')}</div>`;
+                } else if (s.steps && s.steps.length) {
+                    content = `<div class="ss-steps">${s.steps.map((st, stIdx) => `
+                        <div class="ss-step-item">
+                            <div class="ss-step-num">${stIdx + 1}</div>
+                            <div>
+                                <div class="ss-step-title">${escapeHtml(st.title)}</div>
+                                ${st.description ? `<div class="ss-step-desc">${escapeHtml(st.description)}</div>` : ''}
+                            </div>
+                        </div>
+                    `).join('')}</div>`;
+                } else if (s.quote) {
+                    content = `<figure class="ss-quote">
+                        <blockquote>“${escapeHtml(s.quote)}”</blockquote>
+                        ${s.quoteAuthor ? `<cite>— ${escapeHtml(s.quoteAuthor)}</cite>` : ''}
+                    </figure>`;
+                } else if (s.table && Array.isArray(s.table.headers) && Array.isArray(s.table.rows)) {
+                    content = `<table class="ss-table">
+                        <thead><tr>${s.table.headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
+                        <tbody>${s.table.rows.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')}</tbody>
+                    </table>`;
+                } else if (s.chart && Array.isArray(s.chart.labels) && Array.isArray(s.chart.values)) {
+                    const maxVal = Math.max(...s.chart.values.map(v => Math.abs(Number(v) || 0)), 1);
+                    const unit = s.chart.unit ? ` ${escapeHtml(s.chart.unit)}` : '';
+                    content = `<div class="ss-chart-bars">${s.chart.labels.map((lbl, ci) => {
+                        const val = Number(s.chart.values[ci]) || 0;
+                        const pct = Math.max(6, Math.round((Math.abs(val) / maxVal) * 100));
+                        return `<div class="ss-chart-row">
+                            <span class="ss-chart-label">${escapeHtml(lbl)}</span>
+                            <div class="ss-chart-track"><div class="ss-chart-fill" style="width:${pct}%"></div></div>
+                            <span class="ss-chart-val">${escapeHtml(String(val))}${unit}</span>
+                        </div>`;
+                    }).join('')}</div>`;
                 } else if (s.keyMetric) {
                     content = `<div class="ss-stat">
                         <div class="ss-stat-num">${escapeHtml(s.keyMetric)}</div>
@@ -4741,6 +5193,7 @@
                     content += `<ul class="ss-points">${s.bullets.map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`;
                 }
                 bodyEl.innerHTML = content;
+                bodyEl.style.display = content ? "flex" : "none";
             }
 
             document.getElementById("btn-present-mode").addEventListener("click", openSlideshow);
@@ -4779,7 +5232,8 @@
                 // Buka modal (dipanggil dari generate maupun dari kartu riwayat)
                 agentModal.classList.add('open');
                 currentDeck = result.deck;
-                currentTopic = fallbackTitle;
+                currentFileId = result.fileId || currentFileId;
+                currentTopic = fallbackTitle || result.deck?.deckTitle || document.getElementById("prompt-input")?.value || "Presentasi Strategis";
                 currentLanguage = document.getElementById("select-language").value;
                 currentModel = document.getElementById("select-model").value;
                 deckDirty = false;
@@ -4798,22 +5252,40 @@
                 const dlBtn = document.getElementById("btn-download-pptx");
                 dlBtn.href = result.downloadUrl;
                 dlBtn.setAttribute("download", result.filename);
+                dlBtn.removeAttribute("aria-disabled");
+                dlBtn.style.pointerEvents = "";
+                dlBtn.style.opacity = "";
 
                 const statusText = document.getElementById("modal-status-text");
-                if (deck.isLiveGemini) {
+                const truncateMiddle = (str, max) => {
+                    const s = String(str || "");
+                    if (s.length <= max) return s;
+                    const head = Math.ceil((max - 1) / 2);
+                    const tail = max - 1 - head;
+                    return `${s.slice(0, head)}…${s.slice(-tail)}`;
+                };
+                const isLive = typeof deck.isLiveGemini === "boolean"
+                    ? deck.isLiveGemini
+                    : /^gemini/i.test(deck.modelUsed || "");
+                if (isLive) {
                     statusText.textContent = `Dibuat dengan Google Gemini ${deck.modelUsed || "Flash"} (${deck.slides.length} slide). Tiap slide bisa diedit atau dibuat ulang`;
                 } else {
-                    let note = deck.reasonNotice || "Atur GEMINI_API_KEY untuk hasil live AI.";
-                    if (typeof note === "string" && note.startsWith("{") && note.includes('"message"')) {
-                        try {
-                            const parsed = JSON.parse(note);
-                            note = parsed?.error?.message || note;
-                        } catch (_) {}
-                    }
-                    statusText.textContent = `Berhasil dibuat (${deck.slides.length} slide). Info: ${note}`;
+                    statusText.textContent = `Dibuat dengan mode offline — bukan AI Gemini (${deck.slides.length} slide).`;
+                }
+
+                if (result.preflight?.issues?.length) {
+                    const issueText = result.preflight.issues.map((issue) => issue.message).join(" ");
+                    statusText.textContent += ` Pemeriksaan: ${issueText}`;
+                }
+                if (result.research?.used) {
+                    statusText.textContent += ` Deep Research: ${result.research.sources?.length || 0} sumber.`;
+                }
+                if (result.document) {
+                    statusText.textContent += ` Sumber dokumen: ${truncateMiddle(result.document.filename, 28)}.`;
                 }
 
                 document.getElementById("modal-footer").style.display = "flex";
+                loadRecentPresentations();
             }
 
             document
@@ -4822,10 +5294,10 @@
                     const input = document.getElementById("prompt-input");
                     const prompt = input.value.trim();
 
-                    if (!prompt) {
+                    if (!prompt && !activeDocument) {
                         input.focus();
                         input.placeholder =
-                            "Ketik dulu topik presentasimu";
+                            "Ketik topik, atau unggah dokumen dulu";
                         return;
                     }
 
@@ -4842,11 +5314,9 @@
 
                     // Open Modal and reset state
                     agentModal.classList.add("open");
-                    document.getElementById("modal-deck-title").textContent =
-                        'Merancang: "' +
-                        prompt.substring(0, 32) +
-                        (prompt.length > 32 ? "..." : "") +
-                        '"';
+                    document.getElementById("modal-deck-title").textContent = prompt
+                        ? 'Merancang: "' + prompt.substring(0, 32) + (prompt.length > 32 ? "..." : "") + '"'
+                        : 'Merancang presentasi dari dokumen…';
                     document.getElementById("agent-stepper").style.display =
                         "flex";
                     document.getElementById("preview-slides").style.display =
@@ -4868,6 +5338,8 @@
                                 theme,
                                 tone,
                                 model,
+                                uploadId: activeDocument?.uploadId || null,
+                                research: researchEnabled,
                             }),
                         });
 
@@ -4993,7 +5465,7 @@
                 // Create a hidden file input and trigger click
                 const fileInput = document.createElement('input');
                 fileInput.type = 'file';
-                fileInput.accept = '.pdf,.doc,.docx,.pptx,.txt,.md,.csv,.html,.htm,.json,.rtf';
+                fileInput.accept = '.pdf,.doc,.docx,.pptx,.xlsx,.txt,.md,.csv,.html,.htm,.json,.rtf';
                 fileInput.style.display = 'none';
                 document.body.appendChild(fileInput);
 
@@ -5031,18 +5503,29 @@
                             });
                             const data = await res.json();
 
-                            if (data.success && data.extractedPrompt) {
+                            if (data.success && data.uploadId) {
+                                activeDocument = {
+                                    uploadId: data.uploadId,
+                                    filename: data.filename || file.name,
+                                    wordCount: data.wordCount || 0,
+                                    expiresAt: data.expiresAt || null,
+                                };
+                                renderDocumentChip();
+
                                 const input = document.getElementById('prompt-input');
-                                const suggestedPrompt = `Presentasi berdasarkan dokumen "${file.name}":\n${data.extractedPrompt}`;
-                                input.value = suggestedPrompt.substring(0, 1200);
-                                input.focus();
-                                const meta = data.wordCount ? ` (${data.wordCount} kata)` : '';
-                                const viaAi = data.summarizedBy
-                                    ? (data.summarizedBy === 'ekstraktor-lokal' || data.summarizedBy === 'raw-excerpt'
-                                        ? ' diekstrak otomatis'
-                                        : ` diringkas via ${data.summarizedBy}`)
-                                    : '';
-                                showToast('Dokumen berhasil diproses', `"${escapeHtml(file.name)}"${meta}${viaAi}. Topik sudah terisi: klik "Buat presentasi" untuk melanjutkan.`, 'success');
+                                if (input) {
+                                    if (!input.dataset.defaultPlaceholder) {
+                                        input.dataset.defaultPlaceholder = input.placeholder;
+                                    }
+                                    input.placeholder = 'Opsional: tulis arahan kreatif, sudut pandang, atau target audiens dari dokumen ini...';
+                                    input.focus();
+                                }
+                                const words = data.wordCount ? `${data.wordCount.toLocaleString('id-ID')} kata` : 'teks terbaca';
+                                showToast(
+                                    'Dokumen terpasang',
+                                    `"${escapeHtml(file.name)}" (${words}) siap dipakai. Tulis prompt kustom atau langsung buat presentasi.`,
+                                    'success'
+                                );
                             } else {
                                 showToast('Gagal memproses', data.error || 'Dokumen tidak dapat dibaca. Gunakan format PDF, DOCX, PPTX, TXT, MD, atau CSV.', 'warning');
                             }
@@ -5056,6 +5539,60 @@
 
                 fileInput.click();
             });
+
+            // ─────────────────────────────────────────────
+            // 6b. CHIP DOKUMEN + TOGGLE RISET
+            // ─────────────────────────────────────────────
+            function renderDocumentChip() {
+                const chip = document.getElementById('doc-chip');
+                const nameEl = document.getElementById('doc-chip-name');
+                const metaEl = document.getElementById('doc-chip-meta');
+                if (!chip || !nameEl || !metaEl) return;
+                if (!activeDocument) {
+                    chip.hidden = true;
+                    nameEl.textContent = '';
+                    metaEl.textContent = '';
+                    return;
+                }
+                chip.hidden = false;
+                nameEl.textContent = activeDocument.filename;
+                nameEl.title = activeDocument.filename;
+                metaEl.textContent = activeDocument.wordCount
+                    ? `${activeDocument.wordCount.toLocaleString('id-ID')} kata`
+                    : '';
+            }
+
+            document.getElementById('doc-chip-remove')?.addEventListener('click', () => {
+                activeDocument = null;
+                renderDocumentChip();
+                const input = document.getElementById('prompt-input');
+                if (input && input.dataset.defaultPlaceholder) {
+                    input.placeholder = input.dataset.defaultPlaceholder;
+                }
+                showToast('Dokumen dilepas', 'Deck berikutnya disusun tanpa lampiran dokumen.', 'info');
+            });
+
+            const researchToggle = document.getElementById('btn-research-toggle');
+            const toggleResearch = () => {
+                researchEnabled = !researchEnabled;
+                researchToggle?.setAttribute('aria-checked', researchEnabled ? 'true' : 'false');
+                showToast(
+                    researchEnabled ? 'Deep Research aktif' : 'Deep Research nonaktif',
+                    researchEnabled
+                        ? 'Menelusuri data kuantitatif, mekanisme, studi kasus, dan sumber web terverifikasi.'
+                        : 'Deck disusun dari prompt dan dokumen saja.',
+                    researchEnabled ? 'success' : 'info'
+                );
+            };
+            researchToggle?.addEventListener('click', toggleResearch);
+            researchToggle?.addEventListener('keydown', (event) => {
+                if (event.key === ' ' || event.key === 'Enter') {
+                    event.preventDefault();
+                    toggleResearch();
+                }
+            });
+
+            renderDocumentChip();
 
             // ─────────────────────────────────────────────
             // 7. TEMPEL TEKS (btn-paste-text)
@@ -5099,11 +5636,9 @@
             // ─────────────────────────────────────────────
             async function loadRecentPresentations() {
                 try {
-                    const res = await fetch('/api/recent-presentations');
+                    const res = await fetch('/api/recent-presentations', { cache: 'no-store' });
                     const data = await res.json();
                     const presentations = data.presentations || [];
-
-                    if (presentations.length === 0) return; // Keep the static cards if none generated yet
 
                     const grid = document.querySelector('.presentations-grid');
                     if (!grid) return;
@@ -5111,6 +5646,8 @@
                     // Prepend dynamically generated presentations before static cards
                     const existingGenCards = grid.querySelectorAll('.generated-pres-card');
                     existingGenCards.forEach(c => c.remove());
+
+                    if (presentations.length === 0) return; // Keep the static cards if none generated yet
 
                     presentations.slice(0, 6).forEach(p => {
                         const article = document.createElement('article');
@@ -5253,9 +5790,31 @@
                         }
                         const cardEl = delBtn.closest(".pres-card");
                         if (cardEl) cardEl.remove();
+
+                        // Kalau deck yang dihapus sedang terbuka, bersihkan state modal.
+                        if (currentFileId && currentFileId === fileId) {
+                            currentDeck = null;
+                            currentFileId = null;
+                            deckDirty = false;
+                            const previewEl = document.getElementById("preview-slides");
+                            if (previewEl) previewEl.innerHTML = "";
+                            const dlBtn = document.getElementById("btn-download-pptx");
+                            if (dlBtn) {
+                                dlBtn.removeAttribute("href");
+                                dlBtn.removeAttribute("download");
+                                dlBtn.setAttribute("aria-disabled", "true");
+                                dlBtn.style.pointerEvents = "none";
+                                dlBtn.style.opacity = "0.5";
+                            }
+                            const statusText = document.getElementById("modal-status-text");
+                            if (statusText) {
+                                statusText.textContent = "Presentasi ini sudah dihapus dari server. File PPTX dan data deck ikut terhapus.";
+                            }
+                        }
+
                         showToast(
                             "Terhapus",
-                            "Presentasi dihapus dari riwayat",
+                            "Presentasi dihapus dari riwayat dan dari folder generated/ di server",
                             "success",
                         );
                     } catch (err) {
@@ -5282,14 +5841,17 @@
                     const res = await fetch('/api/rebuild-pptx', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ deck: currentDeck, theme: activeTheme })
+                        body: JSON.stringify({ deck: currentDeck, theme: activeTheme, fileId: currentFileId })
                     });
                     const data = await res.json();
                     if (!res.ok || data.error) throw new Error(data.error || 'Gagal menyusun ulang file');
                     deckDirty = false;
+                    currentFileId = data.fileId || currentFileId;
                     dlBtn.href = data.downloadUrl;
                     dlBtn.setAttribute('download', data.filename);
-                    statusText.textContent = 'File PPTX diperbarui dari revisi';
+                    statusText.textContent = data.preflight?.issues?.length
+                        ? `File PPTX diperbarui · ${data.preflight.issues.map((i) => i.message).join(' ')}`
+                        : 'File PPTX diperbarui dari revisi';
                     const a = document.createElement('a');
                     a.href = data.downloadUrl;
                     a.download = data.filename;
@@ -5302,6 +5864,66 @@
                 } finally {
                     dlBtn.style.opacity = '';
                 }
+            });
+
+            // Ekspor PDF: cetak slide yang sedang tampil (dialog cetak browser → Simpan sebagai PDF)
+            document.getElementById('btn-export-pdf')?.addEventListener('click', () => {
+                if (!currentDeck || !currentDeck.slides?.length) {
+                    showToast('Belum ada deck', 'Buat presentasi dulu sebelum mengekspor PDF.', 'warning');
+                    return;
+                }
+                const printWindow = window.open('', '_blank', 'width=1280,height=800');
+                if (!printWindow) {
+                    showToast('Popup diblokir', 'Izinkan popup untuk mengekspor PDF.', 'warning');
+                    return;
+                }
+                const slidesHtml = currentDeck.slides.map((s, i) => {
+                    const body = s.cards?.length
+                        ? `<div class="grid">${s.cards.map((c) => `<div class="card"><b>${escapeHtml(c.title || '')}</b><p>${escapeHtml(c.description || '')}</p></div>`).join('')}</div>`
+                        : s.keyMetric
+                            ? `<div class="metric">${escapeHtml(s.keyMetric)}</div><p class="label">${escapeHtml(s.metricLabel || '')}</p>`
+                            : s.quote
+                                ? `<blockquote>${escapeHtml(s.quote)}</blockquote>`
+                                : s.steps?.length
+                                    ? `<ol>${s.steps.map((st) => `<li><b>${escapeHtml(st.title || '')}</b> — ${escapeHtml(st.description || '')}</li>`).join('')}</ol>`
+                                    : s.points?.length
+                                        ? `<ul>${s.points.map((p) => `<li><b>${escapeHtml(p.headline || '')}</b> ${escapeHtml(p.description || '')}</li>`).join('')}</ul>`
+                                        : `<p>${escapeHtml(s.subtitle || '')}</p>`;
+                    return `<section class="slide">
+                        ${s.imageUrl && !String(s.imageUrl).startsWith('data:') ? `<img src="${escapeHtml(s.imageUrl)}" alt="">` : ''}
+                        <div class="content">
+                            <div class="kicker">${escapeHtml(s.badge || '')}</div>
+                            <h1>${escapeHtml(s.title || '')}</h1>
+                            ${s.subtitle ? `<h2>${escapeHtml(s.subtitle)}</h2>` : ''}
+                            ${body}
+                            <div class="num">${i + 1} / ${currentDeck.slides.length}</div>
+                        </div>
+                    </section>`;
+                }).join('');
+                printWindow.document.write(`<!doctype html><html lang="id"><head><meta charset="utf-8"><title>${escapeHtml(currentDeck.deckTitle || 'Presentasi FlyPtx')}</title>
+                    <style>
+                        @page { size: 13.333in 7.5in; margin: 0; }
+                        * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+                        body { margin: 0; font-family: Arial, Helvetica, sans-serif; background: #0b0f14; color: #fff; }
+                        .slide { position: relative; width: 13.333in; height: 7.5in; page-break-after: always; overflow: hidden; display: flex; background: #10161d; }
+                        .slide img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .38; }
+                        .content { position: relative; padding: .8in; width: 100%; display: flex; flex-direction: column; }
+                        .kicker { font-size: 11pt; letter-spacing: .12em; color: #4fd1c5; text-transform: uppercase; }
+                        h1 { font-size: 30pt; margin: 10pt 0 6pt; line-height: 1.1; }
+                        h2 { font-size: 14pt; font-weight: 400; color: #b9c7d4; margin: 0 0 18pt; }
+                        ul, ol { font-size: 12pt; line-height: 1.5; margin: 0; padding-left: 18pt; }
+                        li { margin-bottom: 8pt; }
+                        .grid { display: flex; gap: 12pt; }
+                        .card { flex: 1; border: 1pt solid #2a3644; border-radius: 8pt; padding: 12pt; font-size: 12pt; }
+                        .metric { font-size: 56pt; font-weight: 700; color: #4fd1c5; }
+                        .label { font-size: 13pt; color: #b9c7d4; }
+                        blockquote { font-size: 22pt; font-style: italic; border-left: 3pt solid #4fd1c5; padding-left: 16pt; }
+                        p { font-size: 12pt; }
+                        .num { position: absolute; right: .8in; bottom: .5in; font-size: 9pt; color: #8fa1b2; }
+                    </style></head><body>${slidesHtml}</body></html>`);
+                printWindow.document.close();
+                printWindow.focus();
+                setTimeout(() => printWindow.print(), 350);
             });
 
             // ─────────────────────────────────────────────

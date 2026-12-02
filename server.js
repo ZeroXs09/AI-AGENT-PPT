@@ -8,9 +8,12 @@ import zlib from 'zlib';
 import JSZip from 'jszip';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { planPresentationDeck } from './services/geminiAgent.js';
+import { planPresentationDeck, researchTopic } from './services/geminiAgent.js';
 import { generatePptxFile } from './services/pptGenerator.js';
-import { getStockPhotoUrl } from './services/imageService.js';
+import { getStockPhotoUrl, getPhotoCredit } from './services/imageService.js';
+import { planSingleLayout, ALL_LAYOUTS } from './services/layoutPlanner.js';
+import { saveUpload, getUpload, publicView, UPLOAD_TTL_MS } from './services/documentStore.js';
+import { parseCsvText, extractXlsxRows, analyzeTabularData } from './services/spreadsheetAnalyzer.js';
 
 dotenv.config({ override: true });
 
@@ -119,8 +122,20 @@ app.get('/api/status', (req, res) => {
         modelsSupported: ALLOWED_MODELS,
         themesSupported: ALLOWED_THEMES,
         tonesSupported: ALLOWED_TONES,
+        layouts: ALL_LAYOUTS,
         defaultModel: 'auto'
     });
+});
+
+/**
+ * 1b. Cek dokumen yang masih tersimpan (dipakai UI untuk memulihkan chip dokumen).
+ */
+app.get('/api/document/:uploadId', (req, res) => {
+    const stored = getUpload(req.params.uploadId);
+    if (!stored) {
+        return res.status(404).json({ error: 'Dokumen tidak ditemukan atau sudah kedaluwarsa.' });
+    }
+    res.json({ success: true, ...publicView(stored) });
 });
 
 /**
@@ -292,16 +307,59 @@ function decodePdfHexString(hex, cmap) {
     return out;
 }
 
+function parsePdfCMap(streamText) {
+    const cmap = new Map();
+
+    const bfCharBlocks = streamText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g);
+    for (const block of bfCharBlocks) {
+        const pairs = block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
+        for (const p of pairs) {
+            const src = p[1].toUpperCase();
+            const dstHex = p[2];
+            let dst = '';
+            for (let i = 0; i + 3 < dstHex.length; i += 4) {
+                dst += String.fromCodePoint(parseInt(dstHex.substring(i, i + 4), 16));
+            }
+            if (dst) cmap.set(src, dst);
+        }
+    }
+
+    const bfRangeBlocks = streamText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g);
+    for (const block of bfRangeBlocks) {
+        const ranges = block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
+        for (const r of ranges) {
+            const startCode = parseInt(r[1], 16);
+            const endCode = Math.min(parseInt(r[2], 16), startCode + 512);
+            let targetCode = parseInt(r[3], 16);
+            const padLen = r[1].length;
+            for (let c = startCode; c <= endCode; c++) {
+                const key = c.toString(16).toUpperCase().padStart(padLen, '0');
+                cmap.set(key, String.fromCodePoint(targetCode++));
+            }
+        }
+    }
+    return cmap;
+}
+
 function extractTextFromPdfBuffer(buffer) {
     const rawLatin1 = buffer.toString('latin1');
-    const decodedStreams = [];
 
-    // 1. Decompress semua stream PDF (FlateDecode maupun raw)
-    const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
-    let match;
-    while ((match = streamRegex.exec(rawLatin1)) !== null) {
-        const streamBody = match[1];
-        const streamBuf = Buffer.from(streamBody, 'latin1');
+    // 1. Petakan semua objek: nomor objek -> isi dictionary/body.
+    const objectBodies = new Map();
+    const allObjRegex = /(\d+)\s+0\s+obj/g;
+    let objMatch;
+    while ((objMatch = allObjRegex.exec(rawLatin1)) !== null) {
+        const endIdx = rawLatin1.indexOf('endobj', allObjRegex.lastIndex);
+        if (endIdx === -1) break;
+        objectBodies.set(objMatch[1], rawLatin1.slice(allObjRegex.lastIndex, endIdx));
+    }
+
+    // 2. Dekompresi stream per objek (FlateDecode maupun raw).
+    const objStreams = new Map();
+    for (const [objNum, body] of objectBodies) {
+        const sm = body.match(/stream\r?\n([\s\S]*?)\r?\nendstream/);
+        if (!sm) continue;
+        const streamBuf = Buffer.from(sm[1], 'latin1');
         let decompressed = null;
         try {
             decompressed = zlib.inflateSync(streamBuf).toString('latin1');
@@ -309,90 +367,138 @@ function extractTextFromPdfBuffer(buffer) {
             try {
                 decompressed = zlib.inflateRawSync(streamBuf).toString('latin1');
             } catch {
-                if (streamBody.includes('BT') || streamBody.includes('Tj') || streamBody.includes('TJ')) {
-                    decompressed = streamBody;
+                if (!/\/FlateDecode/.test(body) && (body.includes('BT') || sm[1].includes('Tj') || sm[1].includes('TJ') || sm[1].includes('beginbfchar') || sm[1].includes('beginbfrange'))) {
+                    decompressed = sm[1];
                 }
             }
         }
-        if (decompressed) decodedStreams.push(decompressed);
+        if (decompressed) objStreams.set(objNum, decompressed);
     }
 
-    // 2. Bangun tabel ToUnicode CMap bila ada (beginbfchar / beginbfrange)
-    const cmap = new Map();
-    for (const s of decodedStreams) {
-        if (!s.includes('beginbfchar') && !s.includes('beginbfrange')) continue;
-
-        const bfCharBlocks = s.matchAll(/beginbfchar([\s\S]*?)endbfchar/g);
-        for (const block of bfCharBlocks) {
-            const pairs = block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
-            for (const p of pairs) {
-                const src = p[1].toUpperCase();
-                const dstHex = p[2];
-                let dst = '';
-                for (let i = 0; i + 3 < dstHex.length; i += 4) {
-                    dst += String.fromCodePoint(parseInt(dstHex.substring(i, i + 4), 16));
-                }
-                if (dst) cmap.set(src, dst);
-            }
+    // 3. CMap ToUnicode per objek, lalu nama font di content stream (mis. /F1) -> cmap-nya sendiri.
+    const cmapsByObj = new Map();
+    for (const [objNum, s] of objStreams) {
+        if (s.includes('beginbfchar') || s.includes('beginbfrange')) {
+            cmapsByObj.set(objNum, parsePdfCMap(s));
         }
-
-        const bfRangeBlocks = s.matchAll(/beginbfrange([\s\S]*?)endbfrange/g);
-        for (const block of bfRangeBlocks) {
-            const ranges = block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g);
-            for (const r of ranges) {
-                const startCode = parseInt(r[1], 16);
-                const endCode = Math.min(parseInt(r[2], 16), startCode + 512);
-                let targetCode = parseInt(r[3], 16);
-                const padLen = r[1].length;
-                for (let c = startCode; c <= endCode; c++) {
-                    const key = c.toString(16).toUpperCase().padStart(padLen, '0');
-                    cmap.set(key, String.fromCodePoint(targetCode++));
-                }
+    }
+    const cmapByAlias = new Map();
+    for (const body of objectBodies.values()) {
+        const fontDict = body.match(/\/Font\s*<<([\s\S]*?)>>/);
+        if (!fontDict) continue;
+        for (const p of fontDict[1].matchAll(/\/(\w+)\s+(\d+)\s+0\s+R/g)) {
+            const fontBody = objectBodies.get(p[2]) || '';
+            const toUni = fontBody.match(/\/ToUnicode\s+(\d+)\s+0\s+R/);
+            if (toUni && cmapsByObj.has(toUni[1])) {
+                cmapByAlias.set(p[1], cmapsByObj.get(toUni[1]));
             }
         }
     }
 
-    // 3. Ekstrak teks dari blok BT ... ET
-    const chunks = [];
-    const allSources = decodedStreams.length > 0 ? decodedStreams : [rawLatin1];
-    for (const src of allSources) {
-        const btBlocks = src.matchAll(/BT\b([\s\S]*?)\bET\b/g);
-        for (const bt of btBlocks) {
+    // 4. Ekstrak teks dengan pelacakan posisi: newline dari delta-Y (bukan tiap Td),
+    //    spasi dari kerning relatif ukuran font, cmap per font aktif.
+    const lines = [];
+    let lineBuf = '';
+    let lineY = null;
+
+    const emit = (text, y, size) => {
+        if (!text) return;
+        if (lineY !== null && y !== null && Math.abs(y - lineY) > size * 0.6) {
+            if (lineBuf.trim()) lines.push(lineBuf.trim());
+            lineBuf = '';
+        }
+        lineBuf += text;
+        if (y !== null) lineY = y;
+    };
+    const flush = () => {
+        if (lineBuf.trim()) lines.push(lineBuf.trim());
+        lineBuf = '';
+        lineY = null;
+    };
+    const decodeTjString = (raw) => {
+        if (raw.startsWith('(')) return decodePdfLiteralString(raw.slice(1, -1));
+        return decodePdfHexString(raw.slice(1, -1), activeCmap);
+    };
+
+    let activeCmap = null;
+    for (const src of objStreams.values()) {
+        if (!src.includes('BT')) continue;
+        for (const bt of src.matchAll(/BT\b([\s\S]*?)\bET\b/g)) {
+            flush();
+            lineY = 0;
+            let leading = 0;
+            let fontSize = 12;
             const block = bt[1];
-            const tokenRegex = /\((?:\\.|[^\\()])*\)|<[0-9A-Fa-f\s]+>|\[(?:[\s\S]*?)\]\s*TJ|\b(?:Td|TD|T\*|'|")\b/g;
-            let tok;
-            let lineBuf = '';
-            while ((tok = tokenRegex.exec(block)) !== null) {
-                const t = tok[0];
-                if (t === 'Td' || t === 'TD' || t === 'T*' || t === "'" || t === '"') {
-                    if (lineBuf.trim()) {
-                        chunks.push(lineBuf.trim());
-                        lineBuf = '';
-                    }
-                } else if (t.startsWith('[')) {
-                    const subTokens = t.matchAll(/\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>|(-?\d+(?:\.\d+)?)/g);
-                    for (const st of subTokens) {
+            const opRegex = /(-?\d*\.?\d+)\s+(-?\d*\.?\d+)\s+(Td|TD)|(-?\d*\.?\d+)(?:\s+-?\d*\.?\d+){5}\s+Tm|\/(\w+)\s+(-?\d*\.?\d+)\s+Tf|(\[[^\]]*\])\s*TJ|(\((?:\\.|[^\\()])*\)|<[0-9A-Fa-f\s]+>)\s+(Tj|'|")|(T\*)/g;
+            let op;
+            while ((op = opRegex.exec(block)) !== null) {
+                if (op[3]) {
+                    const dy = parseFloat(op[2]);
+                    if (op[3] === 'TD') leading = -dy;
+                    lineY += dy;
+                } else if (op[0].endsWith('Tm')) {
+                    const nums = op[0].match(/-?\d*\.?\d+/g) || [];
+                    lineY = parseFloat(nums[5]) || 0;
+                } else if (op[5]) {
+                    activeCmap = cmapByAlias.get(op[5]) || null;
+                    const size = parseFloat(op[6]);
+                    if (size > 0) fontSize = size;
+                } else if (op[7]) {
+                    for (const st of op[7].matchAll(/\((?:\\.|[^\\()])*\)|<([0-9A-Fa-f\s]+)>|(-?\d+(?:\.\d+)?)/g)) {
                         const sub = st[0];
                         if (sub.startsWith('(')) {
-                            lineBuf += decodePdfLiteralString(sub.slice(1, -1));
+                            emit(decodePdfLiteralString(sub.slice(1, -1)), lineY, fontSize);
                         } else if (sub.startsWith('<')) {
-                            lineBuf += decodePdfHexString(sub.slice(1, -1), cmap);
+                            emit(decodePdfHexString(sub.slice(1, -1), activeCmap), lineY, fontSize);
                         } else {
                             const kern = parseFloat(sub);
-                            if (kern < -120 && !lineBuf.endsWith(' ')) lineBuf += ' ';
+                            if (kern <= -170 && !lineBuf.endsWith(' ')) lineBuf += ' ';
                         }
                     }
-                } else if (t.startsWith('(')) {
-                    lineBuf += decodePdfLiteralString(t.slice(1, -1));
-                } else if (t.startsWith('<')) {
-                    lineBuf += decodePdfHexString(t.slice(1, -1), cmap);
+                } else if (op[8]) {
+                    if (op[9] !== 'Tj') flush();
+                    emit(decodeTjString(op[8]), lineY, fontSize);
+                } else if (op[10]) {
+                    lineY -= leading || fontSize * 1.2;
                 }
             }
-            if (lineBuf.trim()) chunks.push(lineBuf.trim());
+            flush();
         }
     }
 
-    let text = chunks
+    // 5. Post-proses: normalisasi ligatur, satukan baris terpotong akhiran tanda hubung,
+    //    buang nomor halaman serta header/footer yang berulang tiap halaman.
+    const LIGATURES = { '\uFB00': 'ff', '\uFB01': 'fi', '\uFB02': 'fl', '\uFB03': 'ffi', '\uFB04': 'ffl' };
+    let cleaned = lines.map((l) => l.replace(/[\uFB00-\uFB04]/g, (c) => LIGATURES[c] || c));
+
+    const joined = [];
+    for (const line of cleaned) {
+        const prev = joined[joined.length - 1];
+        if (prev && /[A-Za-z\u00C0-\u024F]-$/.test(prev) && /^[a-z\u00E0-\u024F]/.test(line)) {
+            joined[joined.length - 1] = prev.slice(0, -1) + line;
+        } else {
+            joined.push(line);
+        }
+    }
+    cleaned = joined;
+
+    const lineKey = (l) => l.toLowerCase().replace(/\s+/g, ' ').trim();
+    const freq = new Map();
+    const firstIdx = new Map();
+    cleaned.forEach((l, i) => {
+        const k = lineKey(l);
+        freq.set(k, (freq.get(k) || 0) + 1);
+        if (!firstIdx.has(k)) firstIdx.set(k, i);
+    });
+    const isPageNumber = (l) => /^(?:page|halaman)?\s*\d{1,4}$|^\d{1,4}\s*(?:\/|of|dari)\s*\d{1,4}$/i.test(l);
+    cleaned = cleaned.filter((l, i) => {
+        const k = lineKey(l);
+        if (isPageNumber(l) && (freq.get(k) > 1 || cleaned.length > 40)) return false;
+        if (freq.get(k) >= 3 && l.length <= 90 && i !== firstIdx.get(k)) return false;
+        return true;
+    });
+
+    let text = cleaned
         .join('\n')
         .replace(/[^\S\r\n]+/g, ' ')
         .replace(/\n{3,}/g, '\n\n')
@@ -504,11 +610,16 @@ function buildLocalDocumentSummary(filename, textContent) {
         return `Topik: ${cleanFilename}\nPoin kunci: Analisis konteks dan latar belakang ${cleanFilename}; Pembahasan struktur inti dan temuan utama; Rekomendasi langkah strategis dan kesimpulan\nData penting: tidak ada`;
     }
 
-    // Kalimat/baris pertama yang representatif sebagai topik
-    const firstHeading = lines.find(l => l.length >= 8 && l.length <= 140) || cleanFilename;
+    // Kalimat/baris pertama yang layak sebagai topik (bukan potongan/karakter sampah)
+    const isUsableHeading = (line) => {
+        const words = line.split(/\s+/);
+        const letters = line.replace(/[^A-Za-z\u00C0-\u024F]/g, '');
+        return words.length >= 2 && letters.length >= 6 && letters.length / Math.max(line.length, 1) > 0.55;
+    };
+    const firstHeading = lines.find(l => l.length >= 8 && l.length <= 110 && isUsableHeading(l)) || cleanFilename;
     const topic = firstHeading.toLowerCase().includes(cleanFilename.toLowerCase().substring(0, 10))
         ? firstHeading
-        : `${cleanFilename}: ${firstHeading}`.substring(0, 140);
+        : `${cleanFilename}: ${firstHeading}`.substring(0, 110);
 
     // Ambil kalimat-kalimat bermakna sebagai poin kunci
     const sentences = String(textContent || '')
@@ -538,51 +649,6 @@ function buildLocalDocumentSummary(filename, textContent) {
     return `Topik: ${topic}\nPoin kunci: ${keyPoints.slice(0, 4).join('; ')}\nData penting: ${dataPenting}`.substring(0, 1100);
 }
 
-function buildSummaryPrompt(filename) {
-    return `Kamu adalah asisten pembuat presentasi FlyPtx. Ringkas isi dokumen "${filename}" menjadi bahan prompt presentasi yang siap dipakai.
-
-Keluarkan TANPA pembukaan atau penutup, dalam format ini:
-Topik: <satu kalimat topik presentasi yang spesifik>
-Poin kunci: <3-5 poin penting dari dokumen, pisahkan dengan titik koma>
-Data penting: <angka/statistik/fakta kunci dari dokumen; tulis "tidak ada" jika memang tidak ada>
-
-Semua dalam Bahasa Indonesia, maksimal 120 kata total.`;
-}
-
-async function summarizeWithGemini(parts) {
-    const key = (process.env.GEMINI_API_KEY || '').trim();
-    if (!key) {
-        throw new Error('Gemini API key belum diatur di .env');
-    }
-    const models = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-flash-latest'];
-    let lastError = null;
-    for (const modelName of models) {
-        try {
-            const ai = new GoogleGenAI({ apiKey: key });
-            const timeoutPromise = new Promise((_, reject) =>
-                setTimeout(() => reject(new Error(`Timeout: ${modelName} tidak merespons`)), 25_000)
-            );
-            const generatePromise = ai.models.generateContent({
-                model: modelName,
-                contents: parts,
-                config: { temperature: 0.3 },
-            });
-            const response = await Promise.race([generatePromise, timeoutPromise]);
-            const text = response.text ? response.text.trim() : '';
-            if (!text) throw new Error('Ringkasan kosong dari Gemini');
-            return { summary: text, modelUsed: modelName };
-        } catch (err) {
-            console.error(`[FlyPtx] Summarize failed with ${modelName}:`, err.message);
-            lastError = err;
-            // Jika API key tidak valid, tidak perlu mencoba model lain
-            if (/API_KEY_INVALID|API key not valid/i.test(err.message || '')) {
-                break;
-            }
-        }
-    }
-    throw lastError || new Error('Gagal meringkas dokumen');
-}
-
 app.post('/api/upload-doc', rateLimit, async (req, res) => {
     try {
         const { filename = 'dokumen.txt', contentBase64 = '', mimeType = 'text/plain' } = req.body;
@@ -604,14 +670,16 @@ app.post('/api/upload-doc', rateLimit, async (req, res) => {
         const isDocx = ext === '.docx' || mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
         const isDoc = ext === '.doc' || mimeType === 'application/msword';
         const isPptx = ext === '.pptx' || mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+        const isXlsx = ext === '.xlsx' || mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        const isCsv = ext === '.csv' || mimeType === 'text/csv';
         const isTextLike = TEXT_LIKE_EXTS.includes(ext) || (mimeType || '').startsWith('text/') || mimeType === 'application/json';
 
-        const docKind = isPdf ? 'pdf' : isDocx ? 'docx' : isDoc ? 'doc' : isPptx ? 'pptx' : isTextLike ? 'text' : 'unsupported';
+        const docKind = isPdf ? 'pdf' : isDocx ? 'docx' : isDoc ? 'doc' : isPptx ? 'pptx' : isXlsx ? 'xlsx' : isCsv ? 'csv' : isTextLike ? 'text' : 'unsupported';
         console.log(`[FlyPtx] Document uploaded: ${filename} (${(buffer.byteLength / 1024).toFixed(1)} KB, ${docKind})`);
 
         if (docKind === 'unsupported') {
             return res.status(400).json({
-                error: `Format "${ext || mimeType || 'tidak dikenal'}" belum didukung. Gunakan PDF, DOCX, DOC, PPTX, TXT, MD, CSV, HTML, atau JSON.`,
+                error: `Format "${ext || mimeType || 'tidak dikenal'}" belum didukung. Gunakan PDF, DOCX, DOC, PPTX, XLSX, CSV, TXT, MD, HTML, atau JSON.`,
                 wordCount: 0
             });
         }
@@ -625,6 +693,12 @@ app.post('/api/upload-doc', rateLimit, async (req, res) => {
                 extractedText = await extractTextFromDocxBuffer(buffer);
             } else if (isPptx) {
                 extractedText = await extractTextFromPptxBuffer(buffer);
+            } else if (isXlsx) {
+                const rows = await extractXlsxRows(buffer);
+                extractedText = analyzeTabularData(rows, filename).extractedText;
+            } else if (isCsv) {
+                const rows = parseCsvText(buffer.toString('utf8'));
+                extractedText = analyzeTabularData(rows, filename).extractedText;
             } else if (isDoc) {
                 extractedText = extractTextFromLegacyDocBuffer(buffer);
             } else {
@@ -635,54 +709,54 @@ app.post('/api/upload-doc', rateLimit, async (req, res) => {
         }
 
         const wordCount = extractedText ? extractedText.split(/\s+/).filter(Boolean).length : 0;
-        const previewLines = extractedText
-            ? extractedText.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 5)
-            : [];
 
         if (!isPdf && !extractedText.trim()) {
             return res.status(400).json({ error: 'Dokumen yang diunggah tampak kosong atau tidak memiliki teks yang dapat dibaca.' });
         }
 
-        // 2. Jika Gemini API key tersedia, coba ringkas via Gemini AI (dengan fallback aman bila API key tidak valid)
-        let summaryResult = null;
-        const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+        // 2. Simpan dokumen apa adanya untuk dipakai saat generate (tanpa ringkasan di tahap upload).
+        const storePdf = isPdf;
+        const view = saveUpload({
+            filename,
+            mimeType: isPdf ? 'application/pdf' : mimeType || 'application/octet-stream',
+            buffer: storePdf ? buffer : null,
+            extractedText,
+        });
 
-        if (geminiKey) {
-            try {
-                if (isPdf) {
-                    // Untuk PDF, selalu utamakan kirim PDF langsung (inlineData) ke Gemini
-                    // agar font subset dari Word/Canva terbaca utuh tanpa pergeseran karakter
-                    summaryResult = await summarizeWithGemini([
-                        {
-                            inlineData: {
-                                data: contentBase64,
-                                mimeType: 'application/pdf',
-                            },
-                        },
-                        { text: buildSummaryPrompt(filename) },
-                    ]);
-                } else if (extractedText.trim()) {
-                    summaryResult = await summarizeWithGemini([
-                        { text: buildSummaryPrompt(filename) + '\n\nISI DOKUMEN:\n' + extractedText.substring(0, 12_000) },
-                    ]);
-                }
-            } catch (aiErr) {
-                console.warn('[FlyPtx] Gemini document summarization skipped/failed, using local smart summary:', aiErr.message);
-            }
-        }
-
-        // 3. Gunakan hasil Gemini jika berhasil, atau hasil ekstraksi cerdas lokal jika Gemini gagal/key tidak valid
-        const extractedPrompt = summaryResult
-            ? summaryResult.summary.substring(0, 1200)
-            : buildLocalDocumentSummary(filename, extractedText);
+        const topicLine = buildLocalDocumentSummary(filename, extractedText);
+        const isUsableHeading = (line) => {
+            const words = line.split(/\s+/);
+            const letters = line.replace(/[^A-Za-z\u00C0-\u024F]/g, '');
+            return words.length >= 2 && letters.length >= 6 && letters.length / Math.max(line.length, 1) > 0.55;
+        };
+        const firstHeading = extractedText
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .find((line) => line.length > 12 && line.length <= 110 && isUsableHeading(line));
+        const cleanFilename = path.basename(filename, path.extname(filename)).replace(/_/g, ' ');
+        const topic = firstHeading
+            ? (firstHeading.toLowerCase().includes(cleanFilename.toLowerCase().substring(0, 10))
+                ? firstHeading
+                : `${cleanFilename}: ${firstHeading}`).substring(0, 110)
+            : cleanFilename.substring(0, 110);
 
         return res.json({
             success: true,
-            filename,
-            extractedPrompt,
+            uploadId: view.uploadId,
+            documentId: view.uploadId,
+            filename: view.filename,
+            mimeType: view.mimeType,
             wordCount,
-            previewLines,
-            summarizedBy: summaryResult ? summaryResult.modelUsed : 'ekstraktor-lokal'
+            charCount: view.charCount,
+            previewLines: extractedText.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 5),
+            preview: view.preview,
+            topic,
+            suggestedPrompt: topic,
+            summaryLine: topicLine.substring(0, 240),
+            expiresAt: view.expiresAt,
+            expiresInMinutes: Math.round(UPLOAD_TTL_MS / 60000),
+            fullTextUsed: true,
+            docKind
         });
 
     } catch (err) {
@@ -700,40 +774,63 @@ const ALLOWED_THEMES = ['dark', 'light', 'emerald', 'navy', 'burgundy', 'sunset'
 const ALLOWED_TONES = ['executive', 'startup', 'academic', 'casual'];
 
 app.post('/api/generate-ppt', rateLimit, (req, res) => {
-    const { prompt, slideCount = 6, language = 'id', theme = 'dark', model = 'auto', tone = 'executive' } = req.body;
+    const {
+        prompt,
+        slideCount = 6,
+        language = 'id',
+        theme = 'dark',
+        model = 'auto',
+        tone = 'executive',
+        uploadId = null,
+        documentId = null,
+        research = false,
+    } = req.body;
 
-    if (!prompt || String(prompt).trim() === '') {
+    const attachedDocId = uploadId || documentId || null;
+    const attachedDoc = attachedDocId ? getUpload(attachedDocId) : null;
+    const promptText = String(prompt || '').trim();
+
+    if (!promptText && !attachedDoc) {
         return res.status(400).json({ error: 'Topik presentasi wajib diisi.' });
     }
 
     const chosenModel = ALLOWED_MODELS.includes(model) ? model : 'auto';
     const chosenTheme = ALLOWED_THEMES.includes(theme) ? theme : 'dark';
     const chosenTone = ALLOWED_TONES.includes(tone) ? tone : 'executive';
+    const wantsResearch = research === true || research === 'true';
+
+    // Tanpa prompt, deck tetap bisa disusun dari isi dokumen.
+    const effectivePrompt = promptText || (attachedDoc
+        ? `Presentasi berdasarkan dokumen ${attachedDoc.filename}`
+        : 'Presentasi strategis');
 
     const jobId = crypto.randomUUID();
     generationJobs.set(jobId, {
         id: jobId,
         status: 'processing',
-        step: 1,
-        stepLabel: 'Menganalisis ide dan konteks',
+        step: wantsResearch ? 1 : 2,
+        stepLabel: wantsResearch ? 'Menelusuri sumber terverifikasi' : 'Menganalisis ide dan konteks',
+        warnings: attachedDocId && !attachedDoc ? ['Dokumen tidak ditemukan atau sudah kedaluwarsa.'] : [],
         startedAt: Date.now()
     });
 
     console.log(`\n========================================`);
     console.log(`[FlyPtx Agent] New Generation Request (job ${jobId.substring(0, 8)}):`);
-    console.log(`Prompt: "${String(prompt).trim()}" | Slides: ${slideCount} | Lang: ${language} | Theme: ${chosenTheme} | Tone: ${chosenTone} | Model: ${chosenModel}`);
+    console.log(`Prompt: "${effectivePrompt.slice(0, 120)}" | Slides: ${slideCount} | Lang: ${language} | Theme: ${chosenTheme} | Tone: ${chosenTone} | Model: ${chosenModel} | Doc: ${attachedDoc ? attachedDoc.filename : '-'} | Research: ${wantsResearch}`);
     console.log(`========================================`);
 
     // Respond immediately; the heavy work runs in the background
     res.json({ jobId });
 
     runGeneration(generationJobs.get(jobId), {
-        prompt: String(prompt).trim(),
+        prompt: effectivePrompt,
         slideCount: parseInt(slideCount, 10) || 6,
         language: language || 'id',
         theme: chosenTheme,
         tone: chosenTone,
-        model: chosenModel
+        model: chosenModel,
+        uploadId: attachedDoc ? attachedDoc.uploadId : null,
+        research: wantsResearch,
     }).catch(err => {
         const job = generationJobs.get(jobId);
         if (job) {
@@ -745,17 +842,90 @@ app.post('/api/generate-ppt', rateLimit, (req, res) => {
 });
 
 /**
- * Persist a rendered PPTX to disk and register it (shared by generate & rebuild)
+ * Pastikan path selalu berada di dalam folder generated/ sebelum dihapus atau ditulis.
  */
-function persistDeckFile(deckData, pptxBuffer) {
-    const fileId = `deck_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+function generatedPathFor(fileId, extension) {
+    const base = path.resolve(GENERATED_DIR);
+    const target = path.resolve(base, `${path.basename(String(fileId))}.${extension}`);
+    if (!target.startsWith(base + path.sep)) {
+        throw new Error('Path file tidak diizinkan.');
+    }
+    return target;
+}
+
+/** Batas retensi folder generated/ */
+const RETENTION_MAX_FILES = 100;
+const RETENTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const RETENTION_MAX_BYTES = 1.5 * 1024 * 1024 * 1024;
+
+/**
+ * Bersihkan generated/: hapus deck kadaluarsa, sisakan 100 deck terbaru,
+ * dan batasi total ukuran. Juga angkat JSON yatim (tanpa pptx) agar tidak
+ * menumpuk sebagai file yang tak bisa dihapus dari UI.
+ */
+function runRetentionCleanup({ log = false } = {}) {
+    const removed = [];
+    let keptBytes = 0;
+    try {
+        const files = fs.readdirSync(GENERATED_DIR).filter((f) => f.startsWith('deck_') && f.endsWith('.json'));
+        const entries = files
+            .map((f) => {
+                const jsonPath = path.join(GENERATED_DIR, f);
+                try {
+                    const meta = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+                    const fileId = meta.fileId || f.replace(/\.json$/, '');
+                    const pptxPath = path.join(GENERATED_DIR, `${fileId}.pptx`);
+                    return { fileId, jsonPath, pptxPath, createdAt: meta.createdAt || fs.statSync(jsonPath).mtimeMs, size: fs.existsSync(pptxPath) ? fs.statSync(pptxPath).size : 0 };
+                } catch {
+                    return { fileId: f.replace(/\.json$/, ''), jsonPath, pptxPath: null, createdAt: fs.statSync(jsonPath).mtimeMs, size: 0, corrupt: true };
+                }
+            })
+            .sort((a, b) => b.createdAt - a.createdAt);
+
+        const now = Date.now();
+        entries.forEach((entry, index) => {
+            const tooOld = now - entry.createdAt > RETENTION_MAX_AGE_MS;
+            const overCount = index >= RETENTION_MAX_FILES;
+            const overSize = keptBytes + entry.size > RETENTION_MAX_BYTES;
+            const orphan = !entry.pptxPath || !fs.existsSync(entry.pptxPath);
+
+            if (entry.corrupt || tooOld || overCount || overSize || orphan) {
+                fs.rmSync(entry.jsonPath, { force: true });
+                if (entry.pptxPath) {
+                    fs.rmSync(entry.pptxPath, { force: true });
+                }
+                deckRegistry.delete(entry.fileId);
+                removed.push(entry.fileId);
+                return;
+            }
+            keptBytes += entry.size;
+        });
+    } catch (err) {
+        console.warn('[FlyPtx] Retention cleanup skipped:', err.message);
+    }
+    if (log && removed.length) {
+        console.log(`[FlyPtx] Retention: removed ${removed.length} old presentation(s)`);
+    }
+    return removed;
+}
+
+/**
+ * Persist a rendered PPTX to disk and register it (shared by generate & rebuild).
+ * Rebuild dari deck yang sama memakai fileId yang sama sehingga tidak menumpuk versi lama.
+ */
+function persistDeckFile(deckData, pptxBuffer, settings = {}) {
+    const sourceId = settings.sourceFileId || deckData.sourceFileId || null;
+    const previous = sourceId ? deckRegistry.get(sourceId) : null;
+    const reuseId = Boolean(previous) && settings.reuseFileId !== false;
+    const rng = crypto.randomBytes(4).toString('hex');
+    const fileId = reuseId ? sourceId : `deck_${Date.now()}_${rng}`;
     const safeTitle = (deckData.deckTitle || 'Presentasi_FlyPtx')
         .replace(/[^a-zA-Z0-9_\-\s]/g, '')
         .trim()
         .replace(/\s+/g, '_')
-        .substring(0, 40);
+        .substring(0, 40) || 'Presentasi_FlyPtx';
     const filename = `${safeTitle}.pptx`;
-    const filePath = path.join(GENERATED_DIR, `${fileId}.pptx`);
+    const filePath = generatedPathFor(fileId, 'pptx');
 
     fs.writeFileSync(filePath, pptxBuffer);
     const meta = {
@@ -763,14 +933,15 @@ function persistDeckFile(deckData, pptxBuffer) {
         filename,
         filePath,
         createdAt: Date.now(),
-        title: deckData.deckTitle || safeTitle,
-        slideCount: Array.isArray(deckData.slides) ? deckData.slides.length : 0,
-        modelUsed: deckData.modelUsed || null,
+        version: (previous?.version || 0) + 1,
+        sourceFileId: sourceId,
+        theme: deckData.theme || null,
+        plan: deckData.plan || null,
+        researchUsed: Boolean(deckData.researchUsed),
+        documentUsed: deckData.documentUsed || null,
+        preflight: settings.preflight || deckData.preflight || null,
+        fileBytes: pptxBuffer.length,
         deck: deckData,
-        // Thumbnail deck: foto slide pertama (kalau ada) untuk kartu "Presentasi saya"
-        thumbnailUrl: Array.isArray(deckData.slides) && deckData.slides[0]
-            ? (deckData.slides[0].imageUrl || null)
-            : null
     };
     fs.writeFileSync(path.join(GENERATED_DIR, `${fileId}.json`), JSON.stringify(meta, null, 2));
     deckRegistry.set(fileId, meta);
@@ -783,13 +954,51 @@ async function runGeneration(job, params) {
         job.stepLabel = label;
     };
 
-    // Steps 1-3: concept, narrative, visuals (Gemini + stock photos)
+    // Step 1: riset web terverifikasi (opsional, hanya bila diminta)
+    let research = null;
+    if (params.research) {
+        setStep(1, 'Menelusuri sumber terverifikasi');
+        try {
+            research = await researchTopic({
+                topic: params.prompt,
+                language: params.language,
+                apiKey: process.env.GEMINI_API_KEY,
+                model: params.model,
+            });
+            if (!research.sources.length && !research.summary) {
+                research = null;
+            }
+        } catch (err) {
+            console.warn('[FlyPtx Agent] Research skipped:', err.message);
+            research = { summary: '', sources: [], error: err.message };
+        }
+    }
+
+    // Dokumen diambil dari store (isi utuh, bukan ringkasan)
+    let document = null;
+    if (params.uploadId) {
+        const stored = getUpload(params.uploadId);
+        if (stored) {
+            document = {
+                filename: stored.filename,
+                mimeType: stored.mimeType,
+                buffer: stored.buffer,
+                extractedText: stored.extractedText,
+            };
+        } else {
+            job.warnings = [...(job.warnings || []), 'Dokumen sudah kedaluwarsa; deck disusun tanpa lampiran dokumen.'];
+        }
+    }
+
+    // Steps 2-3: concept, narrative, visuals (Gemini + stock photos)
     const deckData = await planPresentationDeck({
         prompt: params.prompt,
         slideCount: params.slideCount,
         language: params.language,
         model: params.model,
         tone: params.tone,
+        document,
+        research,
         onProgress: setStep,
         photoOptions: {
             pexelsKey: process.env.PEXELS_API_KEY,
@@ -799,14 +1008,21 @@ async function runGeneration(job, params) {
 
     deckData.theme = params.theme;
     deckData.tone = params.tone;
+    deckData.isLiveGemini = typeof deckData.modelUsed === 'string' && /^gemini/i.test(deckData.modelUsed);
+    deckData.apiKeyConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
+    deckData.researchUsed = Boolean(research && (research.summary || research.sources?.length));
+    deckData.sources = research?.sources || deckData.sources || [];
+    deckData.documentUsed = document ? { filename: document.filename, chars: String(document.extractedText || '').length } : null;
 
     // Step 4: render the PowerPoint file
     setStep(4, 'Menyusun file PowerPoint');
     console.log(`[FlyPtx Agent] Building PPTX binary with PptxGenJS (Theme: ${params.theme})...`);
-    const pptxBuffer = await generatePptxFile(deckData, params.theme);
+    const { buffer: pptxBuffer, stats } = await generatePptxFile(deckData, params.theme);
 
-    // Persist to disk so history survives restarts
-    const meta = persistDeckFile(deckData, pptxBuffer);
+    const preflight = buildPreflightReport(deckData, stats);
+    deckData.preflight = preflight;
+
+    const meta = persistDeckFile(deckData, pptxBuffer, { preflight });
 
     job.status = 'done';
     job.result = {
@@ -814,10 +1030,50 @@ async function runGeneration(job, params) {
         filename: meta.filename,
         downloadUrl: `/api/download/${meta.fileId}`,
         deck: deckData,
-        notice: deckData.reasonNotice || null
+        notice: deckData.fallbackReason || deckData.reasonNotice || null,
+        preflight,
+        research: research ? { sources: research.sources || [], used: deckData.researchUsed, error: research.error || null } : null,
+        document: deckData.documentUsed,
+        warnings: job.warnings || [],
     };
 
     console.log(`[FlyPtx Agent] Successfully prepared PPTX -> FileId: ${meta.fileId}`);
+}
+
+/**
+ * Laporan kualitas yang bisa ditampilkan ke pengguna: ukuran, font terkecil,
+ * foto gagal, dan pelanggaran ritme layout.
+ */
+function buildPreflightReport(deckData, stats) {
+    const slides = Array.isArray(deckData.slides) ? deckData.slides : [];
+    const issues = [];
+
+    const repeated = slides.filter((s, i) => i > 0 && s.layout === slides[i - 1].layout);
+    if (repeated.length) {
+        issues.push({ type: 'layout_repeat', count: repeated.length, message: `${repeated.length} slide memakai layout sama berurutan.` });
+    }
+    if (stats.minFont < 9) {
+        issues.push({ type: 'tiny_text', value: stats.minFont, message: `Ada teks di bawah 9pt (${stats.minFont}pt).` });
+    }
+    if (stats.imagesFailed > 0) {
+        issues.push({ type: 'image_failed', count: stats.imagesFailed, message: `${stats.imagesFailed} foto gagal diunduh dan diganti latar warna.` });
+    }
+    const withoutNotes = slides.filter((s) => !s.speakerNotes);
+    if (withoutNotes.length) {
+        issues.push({ type: 'missing_notes', count: withoutNotes.length, message: `${withoutNotes.length} slide tanpa catatan pembicara.` });
+    }
+
+    return {
+        slides: slides.length,
+        fileBytes: stats.fileSize,
+        fileMB: Number((stats.fileSize / (1024 * 1024)).toFixed(2)),
+        imagesRequested: stats.imagesRequested,
+        imagesFailed: stats.imagesFailed,
+        minFont: stats.minFont,
+        layouts: slides.map((s) => s.layout),
+        uniqueLayouts: new Set(slides.map((s) => s.layout)).size,
+        issues,
+    };
 }
 
 app.get('/api/generation-status/:jobId', (req, res) => {
@@ -849,7 +1105,18 @@ app.get('/api/generation-status/:jobId', (req, res) => {
  */
 app.post('/api/regenerate-slide', rateLimit, async (req, res) => {
     try {
-        const { topic, slide, slideNumber = 1, totalSlides = 1, language = 'id', model = 'auto' } = req.body;
+        const {
+            topic,
+            slide,
+            slideNumber = 1,
+            totalSlides = 1,
+            language = 'id',
+            model = 'auto',
+            uploadId = null,
+            documentId = null,
+            deckSlides = [],
+            layout = null,
+        } = req.body;
 
         if (!slide || typeof slide !== 'object') {
             return res.status(400).json({ error: 'Data slide tidak valid.' });
@@ -868,26 +1135,30 @@ app.post('/api/regenerate-slide', rateLimit, async (req, res) => {
             ? 'Produce all slide text, headings, point descriptions, and speaker notes in English.'
             : 'Produce all slide text, headings, point descriptions, and speaker notes in formal, authoritative Bahasa Indonesia.';
 
-        const systemPrompt = `You are FlyPtx, an elite AI Agent & Executive Presentation Architect. Your task: regenerate ONE slide of an existing deck so it becomes sharper and more insightful.
+        const attachedDoc = getUpload(uploadId || documentId || null);
+        const documentText = attachedDoc ? String(attachedDoc.extractedText || '').slice(0, 40000) : '';
+
+        const systemPrompt = `You are FlyPtx, a senior presentation content architect. Your task: rewrite ONE slide of an existing deck so it becomes sharper, without inventing facts.
 
 ${langInstruction}
 
 RULES:
-- Return the SAME slide schema as the original: layout, badge, title, subtitle, imageKeywords, then points OR cards OR keyMetric/metricLabel (matching the original structure), and speakerNotes.
-- Keep or improve the layout type. Allowed layouts: title, split_image_right, split_image_left, card_grid_3, stat_highlight, conclusion.
-- Point descriptions: 1-2 sentences, strictly 18-25 words max. Maximum 3 points.
-- For "card_grid_3": exactly 3 cards, each description strictly 12-16 words.
-- For "stat_highlight": keep keyMetric realistic; if the original metric was invented, replace it with a qualitative claim instead of a fake number.
-- imageKeywords: 2-4 clean English search terms for stock photo lookup.
-- Write fresh wording with a sharper angle than the original. Never invent fake statistics or sources.
+- Return the same content fields as the original slide; do not choose a layout. The renderer decides the layout from the fields you fill.
+- Fill only what the content needs: points (max 3) OR cards (max 3) OR steps OR keyMetric/metricLabel OR quote. Change the shape only if the new content demands it.
+- Title max 9 words. Point headline max 6 words. Point description max 22 words. Cards max 24 words each.
+- speakerNotes: 2 sentences, specific to this slide.
+- imageKeywords: 3-6 English words describing a concrete photographic scene.
+- Never invent statistics, years or sources. If a number is not in the original slide or the attached document, do not add one.
 Return STRICTLY valid JSON for the single slide object only — no markdown, no commentary.`;
 
-        const userPrompt = `Deck topic: "${String(topic).trim()}"
-This is slide ${parseInt(slideNumber, 10) || 1} of ${parseInt(totalSlides, 10) || 1}.
-Original slide JSON:
-${JSON.stringify(slide)}
-
-Rewrite and improve this single slide.`;
+        const userPrompt = [
+            `Deck topic: "${String(topic).trim()}"`,
+            `This is slide ${parseInt(slideNumber, 10) || 1} of ${parseInt(totalSlides, 10) || 1}.`,
+            `Original slide JSON:\n${JSON.stringify(slide)}`,
+            documentText ? `Reference document excerpt (${attachedDoc.filename}):\n${documentText}` : '',
+            layout ? `The user explicitly wants this layout: ${layout}. Produce content that fits it.` : '',
+            'Rewrite and improve this single slide.',
+        ].filter(Boolean).join('\n\n');
 
         const normalizedRegenModel = model === 'gemini-2.5-flash-lite'
             ? 'gemini-3.5-flash-lite'
@@ -914,19 +1185,21 @@ Rewrite and improve this single slide.`;
                 const generatePromise = ai.models.generateContent({
                     model: modelName,
                     contents: `${systemPrompt}\n\n${userPrompt}`,
-                    config: { responseMimeType: 'application/json', temperature: 0.7 },
+                    config: { responseMimeType: 'application/json', temperature: 0.75 },
                 });
                 const response = await Promise.race([generatePromise, timeoutPromise]);
                 const textOutput = response.text ? response.text.trim() : '';
                 if (!textOutput) throw new Error('Respons kosong dari Gemini');
 
                 const jsonText = textOutput.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-                const newSlide = JSON.parse(jsonText);
+                const firstBrace = jsonText.indexOf('{');
+                const lastBrace = jsonText.lastIndexOf('}');
+                const newSlide = JSON.parse(firstBrace >= 0 ? jsonText.slice(firstBrace, lastBrace + 1) : jsonText);
 
-                if (!newSlide || typeof newSlide !== 'object' || !newSlide.title || !newSlide.layout) {
+                if (!newSlide || typeof newSlide !== 'object' || !newSlide.title) {
                     throw new Error('Skema slide hasil regenerasi tidak valid');
                 }
-                newSlide.slideNumber = slideNumber;
+                newSlide.slideNumber = parseInt(slideNumber, 10) || 1;
                 regenerated = newSlide;
                 modelUsed = modelName;
                 break;
@@ -940,8 +1213,19 @@ Rewrite and improve this single slide.`;
             return res.status(502).json({ error: 'Semua model gagal merancang ulang slide.', details: lastError?.message });
         }
 
-        // Visual baru sesuai materi slide yang baru.
-        // Gemini kadang mengembalikan imageKeywords sebagai array — normalisasi dulu.
+        // Layout ditentukan planner dari isi baru + ritme tetangga, bukan dari model.
+        const neighbours = Array.isArray(deckSlides) ? deckSlides : [];
+        const planned = planSingleLayout(
+            neighbours.length
+                ? neighbours.map((item, i) => (i === regenerated.slideNumber - 1 ? regenerated : item))
+                : [regenerated],
+            Math.max(0, regenerated.slideNumber - 1),
+            { seed: `regen-${Date.now()}` }
+        );
+        regenerated.layout = ALL_LAYOUTS.includes(layout) ? layout : planned.layout;
+        regenerated.layoutVariant = planned.layoutVariant;
+
+        // Visual baru sesuai materi slide baru.
         try {
             const rawKw = regenerated.imageKeywords || regenerated.imagePrompt;
             const searchKeywords = Array.isArray(rawKw)
@@ -953,8 +1237,12 @@ Rewrite and improve this single slide.`;
                 slideIndex: Math.max(0, (parseInt(slideNumber, 10) || 1) - 1),
                 topicPrompt: topic,
             });
+            regenerated.photoCredit = getPhotoCredit(regenerated.imageUrl);
         } catch (err) {
             console.warn('[FlyPtx Agent] Slide image enrichment failed:', err.message);
+        }
+        if (!regenerated.speakerNotes) {
+            regenerated.speakerNotes = `Jelaskan inti slide "${regenerated.title}".`;
         }
 
         res.json({ success: true, slide: regenerated, modelUsed });
@@ -971,7 +1259,7 @@ Rewrite and improve this single slide.`;
  */
 app.post('/api/generate-next-slide', rateLimit, async (req, res) => {
     try {
-        const { topic, existingSlides = [], language = 'id', model = 'auto', tone = 'executive' } = req.body;
+        const { topic, existingSlides = [], language = 'id', model = 'auto', tone = 'executive', layout = null, uploadId = null, documentId = null } = req.body;
 
         if (!topic || String(topic).trim() === '') {
             return res.status(400).json({ error: 'Topik presentasi diperlukan untuk merancang slide baru.' });
@@ -1005,41 +1293,42 @@ app.post('/api/generate-next-slide', rateLimit, async (req, res) => {
             ? existingSlides.map((s, idx) => `Slide ${s.slideNumber || idx + 1}: "${s.title || 'Untitled'}" (Layout: ${s.layout || 'standard'})`).join('\n')
             : '(Belum ada slide sebelumnya)';
 
-        const systemPrompt = `You are FlyPtx, an elite AI Agent & Executive Presentation Architect combining McKinsey analytical depth and Gamma.ai visual elegance.
-Your mission is to generate the SINGLE NEXT slide (Slide #${nextSlideNumber}) that logically continues the narrative flow of an existing presentation deck.
+        const systemPrompt = `You are FlyPtx, a senior presentation content architect.
+Your mission is to write the SINGLE NEXT slide (Slide #${nextSlideNumber}) that logically continues the narrative of an existing deck. You write CONTENT only; the renderer chooses the visual layout from the fields you fill.
 
 ${langInstruction}
 TONE REQUIREMENT:
 ${toneText}
 
-CRITICAL SLIDE RULES:
-- The new slide must logically extend the presentation: provide the next critical phase, strategic pillar, deep dive, solution mechanism, or measurable impact.
-- NEVER produce shallow 3-word bullets, but NEVER write long essay paragraphs.
-- STRICT LENGTH LIMIT: Each point description MUST be concise: exactly 1-2 sentences (strictly 18-25 words max).
-- Maximum 2 or 3 structured points per slide.
-- Allowed layout types: "split_image_right", "split_image_left", "card_grid_3", "stat_highlight", "conclusion". Choose the most appropriate layout for the content, avoiding repeating the layout of the immediately previous slide.
-- For "card_grid_3": exactly 3 cards, each description strictly 12-16 words max.
-- For "stat_highlight": realistic keyMetric, metricLabel, and 1-2 concise points.
-- imageKeywords: 2-4 clean English keywords describing a specific, high-quality stock photo scene (e.g. "modern solar grid control room", "team executive meeting boardroom", "clean energy infrastructure").
-- speakerNotes: 2-3 substantive sentences for the presenter to expand upon.
+CRITICAL RULES:
+- The new slide must extend the argument: a next phase, a deeper mechanism, a comparison, a piece of evidence, or a decision. Do not restate the previous slide.
+- Fill only the fields the content needs: points (max 3) OR cards (max 3) OR steps (max 4) OR keyMetric/metricLabel OR quote OR table OR chart.
+- Title max 9 words. Point headline max 6 words, description max 22 words. Card description max 24 words.
+- Never invent statistics, years or sources. If you have no number, leave keyMetric and chart EMPTY and write a qualitative claim.
+- imageKeywords: 3-6 English words describing a concrete photographic scene, not an abstract concept or text.
+- speakerNotes: 2-3 substantive sentences for the presenter.
 
-SCHEMA (Return STRICTLY valid JSON for the single slide object only):
+SCHEMA (Return STRICTLY valid JSON for the single slide object only, no layout field):
 {
-  "layout": "split_image_right",
   "badge": "STRATEGI EKSEKUSI",
   "title": "Judul Slide Baru Yang Tajam",
-  "subtitle": "Subjudul analitis atau ringkasan implikasi utama",
+  "subtitle": "Subjudul yang menyatakan implikasi utama",
   "points": [
-    { "headline": "Pilar Utama", "description": "Deskripsi terstruktur padat dan lugas 18 hingga 25 kata." },
-    { "headline": "Faktor Pendukung", "description": "Penjelasan mekanisme pendukung operasional yang realistis." }
+    { "headline": "Pilar Utama", "description": "Deskripsi padat dan lugas maksimal 22 kata." },
+    { "headline": "Faktor Pendukung", "description": "Penjelasan mekanisme pendukung yang realistis." }
   ],
-  "speakerNotes": "Catatan eksekutif untuk memandu jalannya presentasi.",
-  "imageKeywords": "modern clean executive strategy planning"
+  "speakerNotes": "Catatan untuk pembicara.",
+  "imageKeywords": "modern strategy planning team"
 }`;
+
+        const attachedDocForNext = getUpload(uploadId || documentId || null);
+        const docContextForNext = attachedDocForNext
+            ? `\n\nReference document (${attachedDocForNext.filename}) excerpt:\n${String(attachedDocForNext.extractedText || '').slice(0, 30000)}`
+            : '';
 
         const userPrompt = `Deck Topic: "${cleanTopic}"
 Existing Deck Structure:
-${previousContext}
+${previousContext}${docContextForNext}
 
 Generate Slide #${nextSlideNumber} continuing this presentation.`;
 
@@ -1113,10 +1402,21 @@ Generate Slide #${nextSlideNumber} continuing this presentation.`;
         }
 
         generatedSlide.slideNumber = nextSlideNumber;
-        if (!generatedSlide.layout) generatedSlide.layout = 'split_image_right';
-        if (!Array.isArray(generatedSlide.points)) generatedSlide.points = generatedSlide.points || [];
-        if (!Array.isArray(generatedSlide.cards)) generatedSlide.cards = generatedSlide.cards || [];
+        if (!Array.isArray(generatedSlide.points)) generatedSlide.points = [];
+        if (!Array.isArray(generatedSlide.cards)) generatedSlide.cards = [];
         if (!Array.isArray(generatedSlide.bullets)) generatedSlide.bullets = [];
+        if (!generatedSlide.speakerNotes) {
+            generatedSlide.speakerNotes = `Jelaskan inti slide "${generatedSlide.title}".`;
+        }
+
+        // Layout dipilih planner dari isi baru + ritme deck, bukan dari model.
+        const plannedNext = planSingleLayout(
+            [...(Array.isArray(existingSlides) ? existingSlides : []), generatedSlide],
+            nextSlideNumber - 1,
+            { seed: `next-${nextSlideNumber}-${Date.now()}` }
+        );
+        generatedSlide.layout = ALL_LAYOUTS.includes(layout) ? layout : plannedNext.layout;
+        generatedSlide.layoutVariant = plannedNext.layoutVariant;
 
         // Ambil foto stok berkualitas tinggi yang relevan secara otomatis
         try {
@@ -1134,7 +1434,8 @@ Generate Slide #${nextSlideNumber} continuing this presentation.`;
             });
         } catch (imgErr) {
             console.warn('[FlyPtx Agent] Photo enrichment for new slide failed:', imgErr.message);
-            generatedSlide.imageUrl = 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1200&q=80';
+            generatedSlide.imageUrl = '';
+            generatedSlide.photoCredit = '';
         }
 
         res.json({ success: true, slide: generatedSlide, modelUsed });
@@ -1146,10 +1447,11 @@ Generate Slide #${nextSlideNumber} continuing this presentation.`;
 
 /**
  * Rebuild the PPTX from the client's edited deck copy (after slide edits / regeneration).
+ * Memakai fileId yang sama sehingga riwayat tidak menumpuk, dan menyimpan versi baru.
  */
 app.post('/api/rebuild-pptx', rateLimit, async (req, res) => {
     try {
-        const { deck, theme = 'dark' } = req.body;
+        const { deck, theme = 'dark', fileId = null } = req.body;
 
         if (!deck || !Array.isArray(deck.slides) || deck.slides.length === 0) {
             return res.status(400).json({ error: 'Data deck tidak valid.' });
@@ -1159,14 +1461,22 @@ app.post('/api/rebuild-pptx', rateLimit, async (req, res) => {
         const deckData = { ...deck, theme: chosenTheme };
         console.log(`[FlyPtx Agent] Rebuilding PPTX from edited deck (${deckData.slides.length} slides, theme ${deckData.theme})...`);
 
-        const pptxBuffer = await generatePptxFile(deckData, deckData.theme);
-        const meta = persistDeckFile(deckData, pptxBuffer);
+        const { buffer: pptxBuffer, stats } = await generatePptxFile(deckData, deckData.theme);
+        const preflight = buildPreflightReport(deckData, stats);
+        deckData.preflight = preflight;
+
+        const meta = persistDeckFile(deckData, pptxBuffer, {
+            sourceFileId: fileId && deckRegistry.has(fileId) ? fileId : null,
+            preflight,
+        });
 
         res.json({
             success: true,
             fileId: meta.fileId,
             filename: meta.filename,
-            downloadUrl: `/api/download/${meta.fileId}`
+            version: meta.version,
+            downloadUrl: `/api/download/${meta.fileId}`,
+            preflight,
         });
     } catch (err) {
         console.error('[FlyPtx Agent] Rebuild failed:', err.message);
@@ -1220,27 +1530,32 @@ app.get('/api/download/:fileId', (req, res) => {
  * 5b. Delete a generated presentation (removes files from disk + registry)
  */
 app.delete('/api/delete-presentation/:fileId', (req, res) => {
-    const { fileId } = req.params;
+    const fileId = path.basename(String(req.params.fileId || ''));
     const meta = deckRegistry.get(fileId);
+    const pptxPath = generatedPathFor(fileId, 'pptx');
+    const jsonPath = generatedPathFor(fileId, 'json');
+    const hasJson = fs.existsSync(jsonPath);
+    const hasPptx = fs.existsSync(pptxPath);
 
-    if (!meta) {
+    if (!meta && !hasJson && !hasPptx) {
         return res.status(404).json({ error: 'Presentasi tidak ditemukan.' });
     }
 
     try {
-        fs.rmSync(meta.filePath, { force: true });
+        fs.rmSync(pptxPath, { force: true });
     } catch (err) {
         console.warn('[FlyPtx] Could not remove pptx file:', err.message);
     }
+    // JSON selalu dihapus, termasuk saat entri registry sudah hilang (file yatim).
     try {
-        fs.rmSync(path.join(GENERATED_DIR, `${fileId}.json`), { force: true });
+        fs.rmSync(jsonPath, { force: true });
     } catch (err) {
         console.warn('[FlyPtx] Could not remove metadata file:', err.message);
     }
     deckRegistry.delete(fileId);
 
-    console.log(`[FlyPtx] Presentation deleted: ${meta.filename}`);
-    res.json({ success: true });
+    console.log(`[FlyPtx] Presentation deleted: ${meta?.filename || fileId}`);
+    res.json({ success: true, fileId });
 });
 
 /**
@@ -1249,13 +1564,21 @@ app.delete('/api/delete-presentation/:fileId', (req, res) => {
 app.get('/api/recent-presentations', (req, res) => {
     const recent = [];
     for (const [id, meta] of deckRegistry.entries()) {
+        const deck = meta.deck || {};
+        const firstSlide = Array.isArray(deck.slides) ? deck.slides[0] : null;
         recent.push({
             fileId: id,
             filename: meta.filename,
-            title: meta.title || meta.filename,
-            thumbnailUrl: meta.thumbnailUrl || null,
+            title: meta.title || deck.deckTitle || meta.filename,
+            thumbnailUrl: firstSlide?.imageUrl || null,
             downloadUrl: `/api/download/${id}`,
-            createdAt: meta.createdAt
+            createdAt: meta.createdAt,
+            slideCount: Array.isArray(deck.slides) ? deck.slides.length : 0,
+            version: meta.version || 1,
+            researchUsed: Boolean(meta.researchUsed),
+            documentUsed: meta.documentUsed || null,
+            theme: meta.theme || null,
+            issues: Array.isArray(meta.preflight?.issues) ? meta.preflight.issues.length : 0,
         });
     }
     recent.sort((a, b) => b.createdAt - a.createdAt);
@@ -1275,6 +1598,7 @@ app.use((req, res) => {
 });
 
 // Start Server
+runRetentionCleanup({ log: true });
 app.listen(PORT, () => {
     console.log(`\n======================================================`);
     console.log(`FlyPtx Node.js AI Agent Server is live!`);
